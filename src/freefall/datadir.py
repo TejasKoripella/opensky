@@ -98,7 +98,7 @@ def _writable(folder: Path) -> str:
 
 def _notes_problem(path: Path) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return ""
     except OSError as exc:

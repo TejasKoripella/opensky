@@ -127,7 +127,7 @@ class AppNotes:
     def _read(self) -> dict[str, list[str]]:
         """The stored notes; raises AppNotesError when the file is unreadable."""
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            raw = json.loads(self.path.read_text(encoding="utf-8-sig"))  # editors add a BOM
         except FileNotFoundError:
             return {}
         except (OSError, ValueError) as exc:
