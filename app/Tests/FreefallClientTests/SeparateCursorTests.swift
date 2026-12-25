@@ -26,10 +26,11 @@ import Testing
         let m = separate()
         let start = BuddyModel.now
         m.set(state: .working)
+        m.transcript("open Notes")  // has no time limit of its own
         m.advance(pointer: .zero, now: start)
         m.set(state: .idle)
         for i in 1...240 { m.advance(pointer: .zero, now: start + Double(i) / 60) }
-        #expect(m.pose.presence == 0)
+        #expect(m.pose.presence == 0 && m.bubble == nil)
     }
 
     @Test func itComesBackWhereItLastActed() {

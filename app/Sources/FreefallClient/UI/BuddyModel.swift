@@ -345,7 +345,8 @@ public final class BuddyModel: ObservableObject {
 
     /// Something to show: a task, a question, a bubble or a movement.
     var active: Bool {
-        state != .idle || confirm != nil || bubble != nil || flight != nil || tracePath != nil || holdUntil != nil
+        // What the user said stays up without a time limit: it does not count.
+        state != .idle || confirm != nil || bubble?.style == .say || flight != nil || tracePath != nil || holdUntil != nil
     }
 
     /// Where the separate cursor comes up: where it last acted if that is on
@@ -372,6 +373,7 @@ public final class BuddyModel: ObservableObject {
         let shown = t - lastActive < Self.lingerSeconds
         let change = Theme.Motion.reduce ? 1 : dt / Self.presenceFade
         p.presence = shown ? min(1, p.presence + change) : max(0, p.presence - change)
+        if p.presence <= 0, bubble != nil { bubble = nil }  // it goes with the cursor
     }
 
     // MARK: - Frame step

@@ -129,6 +129,19 @@ public struct CompanionNotice: Equatable, Sendable {
 
     // MARK: - Live
 
+    // MARK: - Hands-free
+
+    public static let handsFreeNoLanguage = CompanionNotice(
+        short: "Hands-free needs on-device speech",
+        full: "Hands-free turns speech into text with macOS on this Mac, and macOS cannot do that yet in your language. "
+            + "Turn on Dictation in System Settings > Keyboard, or pick another language in Settings > Voice.")
+    public static let handsFreeNotAllowed = CompanionNotice(
+        short: "Hands-free needs Speech Recognition",
+        full: "Allow Freefall in System Settings > Privacy & Security > Speech Recognition, then turn Hands-free on again.")
+    public static func handsFreeStopped(_ why: String) -> CompanionNotice {
+        CompanionNotice(short: "Hands-free is off", full: "Hands-free stopped listening: " + why)
+    }
+
     /// Live needs a key of its own: a ChatGPT plan does not cover it.
     public static let liveNeedsKey = CompanionNotice(
         short: "Live needs an API key",

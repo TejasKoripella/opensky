@@ -351,6 +351,15 @@ final class AppState: ObservableObject {
     @Published var draft = ""
     @Published var listening = false
     @Published var live = false
+    /// Hands-free (AppState+HandsFree.swift): on, whoever has the microphone.
+    @Published var handsFree = false
+    /// The microphone is open for the wake word right now.
+    var earOpen = false
+    var earHeardAt: TimeInterval = 0
+    var earWatch: Timer?
+    /// Speech to text for the wake word, on this Mac only; replaced in tests.
+    lazy var earSpeech: OnDeviceRecognizer = AppleOnDeviceSpeech(hints: [WakeWord.word])
+    lazy var ear = HandsFreeEar(recognizer: earSpeech)
     @Published var liveDetail: String?
     /// The model that transcribes on this Mac (LocalSpeechModel id); "" = in the cloud.
     @Published var speechModel: String {
@@ -1349,6 +1358,7 @@ final class AppState: ObservableObject {
             return
         }
         if listening { stopListening() }
+        lendMicrophone()
         mic.deviceID = chosenMicrophone
         beginAudioCapture(requiresLive: true)
         do { try mic.start() } catch {
@@ -1371,6 +1381,7 @@ final class AppState: ObservableObject {
         if notify { session?.stopLive() }
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
+        openEar()
     }
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
@@ -1385,6 +1396,7 @@ final class AppState: ObservableObject {
         }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+        lendMicrophone()
         mic.deviceID = chosenMicrophone
         session?.beginTalk()
         beginAudioCapture(requiresLive: false)
@@ -1405,6 +1417,7 @@ final class AppState: ObservableObject {
         listening = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
+        openEar()
     }
 
     // MARK: - Companion: microphone, answer, memory

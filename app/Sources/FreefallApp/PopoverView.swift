@@ -246,8 +246,26 @@ struct PopoverView: View {
         }
     }
 
+    /// Hands-free: say the wake word instead of holding keys.
+    var handsFreeToggle: some View {
+        HStack(spacing: 8) {
+            Circle().fill(state.handsFree ? P.canopy : P.ink3).frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Hands-free").font(T.label).foregroundStyle(P.ink)
+                Text(state.handsFree ? "Listening on this Mac for \u{201C}\(WakeWord.word)\u{201D}"
+                     : "Say \u{201C}\(WakeWord.word)\u{201D}, then what you want")
+                    .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+            }
+            Spacer()
+            Toggle("", isOn: Binding(get: { state.handsFree }, set: { state.setHandsFree($0) }))
+                .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                .accessibilityLabel("Hands-free mode")
+        }
+    }
+
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
+            handsFreeToggle
             liveToggle.padding(.bottom, 3)
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide

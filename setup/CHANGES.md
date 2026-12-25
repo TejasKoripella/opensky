@@ -20,6 +20,7 @@
 - If a button is missing or two have the same name, it does not guess. It looks again.
 
 **New**
+- Hands-free on a Mac: turn it on in the panel, say "Skydive, open Notes", or "Skydive", wait for the sound, and ask. "Skydive, stop" stops. Listening and speech to text happen on the Mac with Apple's speech recognition; only the request goes to your model, as text. It is off each time Freefall starts.
 - On a Mac, Freefall has its own orange cursor. It moves only to act and fades out when idle; it no longer follows yours. Settings > General > Follow my cursor when idle brings the old way back.
 - Live works while push to talk stays on this Mac. It asks before it sends your voice, and says so when it needs an API key.
 - Setup on a Mac fetches Python 3.13 when only a newer one is there, so speech on the Mac works.
