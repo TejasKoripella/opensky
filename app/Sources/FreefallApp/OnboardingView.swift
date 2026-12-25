@@ -43,13 +43,12 @@ struct OnboardingView: View {
 
     init(state: AppState, flow: OnboardingFlow = OnboardingFlow(), guide: GuidePhase = .idle,
          previewGrants: [Bool]? = nil, speechPreview: SpeechInstall? = nil, keyCheck: KeyCheckPhase = .idle,
-         manualOpen: Bool? = nil, finish: @escaping () -> Void = {}) {
+         finish: @escaping () -> Void = {}) {
         self.state = state
         _flow = State(initialValue: flow)
         _guide = State(initialValue: guide)
         _speech = StateObject(wrappedValue: SpeechModels(preview: speechPreview))
         _keyCheck = State(initialValue: keyCheck)
-        _manualOpen = State(initialValue: manualOpen)
         self.previewGrants = previewGrants
         self.finish = finish
     }

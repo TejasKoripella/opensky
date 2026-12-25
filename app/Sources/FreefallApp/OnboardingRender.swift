@@ -18,7 +18,6 @@ enum OnboardingRender {
         /// The speech installer as shown (no brain is asked).
         var speech: SpeechInstall = OnboardingRender.speech()
         var keyCheck: KeyCheckPhase = .idle
-        var manualOpen: Bool?
         var setup: (AppState) -> Void = { _ in }
     }
 
@@ -124,7 +123,7 @@ enum OnboardingRender {
                 app.appearance = appearance
                 let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,
                                           previewGrants: shot.grants, speechPreview: shot.speech,
-                                          keyCheck: shot.keyCheck, manualOpen: shot.manualOpen)
+                                          keyCheck: shot.keyCheck)
                     .environment(\.onboardingStatic, true)
                     .environment(\.colorScheme, scheme)
                 let r = ImageRenderer(content: view)

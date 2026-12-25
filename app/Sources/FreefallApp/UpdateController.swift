@@ -262,7 +262,6 @@ final class UpdateController: NSObject {
 
     func brainResult(ok: Bool) {
         if case .offerRollback = installer.recordBrain(ok: ok, version: current) {
-            changed()
             DispatchQueue.main.async { self.askToRollback() }
         }
     }

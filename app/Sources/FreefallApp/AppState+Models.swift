@@ -68,10 +68,9 @@ extension AppState {
     }
 
     /// Refresh pulled Ollama models in the background for the Local model switcher.
-    func refreshOllamaModels(then done: (() -> Void)? = nil) {
+    func refreshOllamaModels() {
         listOllamaModels { [weak self] models in
             self?.ollamaModels = models
-            done?()
         }
     }
 

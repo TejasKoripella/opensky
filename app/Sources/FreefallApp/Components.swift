@@ -7,7 +7,6 @@ typealias T = Theme.Typography
 
 struct Keycap: View {
     let text: String
-    var lit = false
     var body: some View {
         Text(text)
             .font(T.mono)
@@ -15,7 +14,7 @@ struct Keycap: View {
             .padding(.horizontal, 6)
             .frame(height: 20)
             .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(P.hairlineStrong, lineWidth: 0.5))
     }
 }
 
