@@ -33,7 +33,7 @@ from typing import Any
 
 from .. import __version__
 from ..providers.base import ProviderError
-from ..providers.chatgpt import ProcessTransport, Transport, child_env
+from ..providers.chatgpt import FrozenError, ProcessTransport, Transport, child_env
 from ..redact import error_text
 from ..types import Frame
 
@@ -228,11 +228,15 @@ class Agy:
         self.asked = 0  # requests this session has had
         self.said: list[str] = []  # what the agent wrote this turn
         self._cut = False  # its last turn was stopped after the request was done
+        self._stops = 0  # how often a turn was called off
         self.closed = False
         self.using = ""  # the model, for the panel and the log
 
     # ---------------------------------------------------------------- wire
     async def _start(self) -> None:
+        if self._reader is not None:  # the last program's: it must not mark this one closed
+            self._reader.cancel()
+            await asyncio.gather(self._reader, return_exceptions=True)
         Path(self.workdir).mkdir(mode=0o700, parents=True, exist_ok=True)
         if self._factory is not None:
             self.t = self._factory()
@@ -283,7 +287,11 @@ class Agy:
         try:
             await self.t.send({"jsonrpc": "2.0", **body})
         except ProviderError as exc:
-            raise ProviderError(str(exc).replace("the Codex CLI", "Antigravity")) from exc
+            if isinstance(exc, FrozenError):
+                self.closed, self.session = True, None  # the next request starts another
+                if self._reader is not None:
+                    self._reader.cancel()
+            raise type(exc)(str(exc).replace("the Codex CLI", "Antigravity")) from exc
 
     async def _request(self, method: str, params: dict, timeout: float | None = 60) -> Any:
         if self.closed or self.t is None:
@@ -291,8 +299,8 @@ class Agy:
         self._next += 1
         rid = self._next
         fut = self._pending[rid] = asyncio.get_running_loop().create_future()
-        await self._send({"id": rid, "method": method, "params": params})
         try:
+            await self._send({"id": rid, "method": method, "params": params})
             async with asyncio.timeout(timeout):
                 msg = await fut
         except TimeoutError as exc:
@@ -391,9 +399,22 @@ class Agy:
 
     async def prompt(self, text: str, frame: Frame | None = None) -> str:
         """Hand over one request; returns why the agent stopped."""
+        stops = self._stops
+        try:
+            return await self._prompt(text, frame, stops)
+        except FrozenError:
+            # It never had the whole request, so it did nothing: once more,
+            # with a new one, unless the user has stopped it meanwhile.
+            if self._stops != stops:
+                raise
+        return await self._prompt(text, frame, stops)
+
+    async def _prompt(self, text: str, frame: Frame | None, stops: int) -> str:
         await self.ready()
         if self.asked >= SESSION_REQUESTS:
             await self.renew()
+        if self._stops != stops:  # called off while the program started
+            return "cancelled"
         first = first_message(self.platform) + "\n" if self.asked == 0 else ""
         if self._cut and self.asked:
             first = "The last request is over, whatever its last tool call says. This is a new one.\n"
@@ -408,6 +429,7 @@ class Agy:
 
     async def cancel(self) -> None:
         """Stop the turn. The session stays usable."""
+        self._stops += 1
         if self.session is not None and not self.closed:
             self._cut = True
             try:
