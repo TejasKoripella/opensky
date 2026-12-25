@@ -5,7 +5,6 @@ import FreefallCore
 
 /// `freefall-client connect`: the full client stack without the menu-bar UI.
 enum Connect {
-    static var session: ClientSession?
     static var overlay: OverlayController?
 
     static func run(_ args: Args) {
@@ -111,7 +110,6 @@ enum Connect {
             let obs = out.observed.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
             log("cmd \(c.cmd_id) \(out.ok ? "ok" : "FAIL") \(c.line)  via=\(out.via)\(out.error.map { " error=\($0)" } ?? "") \(obs)")
         }
-        session = s
         s.start()
         if let once = args.options["once"].flatMap(Double.init) {
             DispatchQueue.main.asyncAfter(deadline: .now() + once) {

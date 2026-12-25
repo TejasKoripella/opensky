@@ -149,7 +149,7 @@ import Testing
         // Note cards have the "Freefall" header line.
         let text = "Sends to the whole team."
         let body = DrawMetrics.textSize(text, font: DrawMetrics.cardFont, width: DrawMetrics.cardWidth - 36).height
-        #expect(DrawMetrics.cardSize(text, icon: nil).height == body + 22 + DrawMetrics.cardHeader)
+        #expect(DrawMetrics.cardSize(text).height == body + 22 + DrawMetrics.cardHeader)
     }
 
     @Test func movedIsSentOncePerDrawingAfterItSettles() throws {

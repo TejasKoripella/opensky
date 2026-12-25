@@ -13,7 +13,6 @@ public final class UserInputTap {
     /// Whether the session is planning or running a command the user can interrupt.
     public var agentBusy: () -> Bool = { false }
     public private(set) var arbiter = InputArbiter()
-    public private(set) var error: String?
     let clock: SessionClock
     var tap: CFMachPort?
     var source: CFRunLoopSource?
@@ -73,7 +72,7 @@ public final class UserInputTap {
     public func resetKillSwitch() { arbiter.killSwitch.reset() }
 
     /// Install on the main run loop. Needs Accessibility or Input Monitoring;
-    /// returns false (and sets `error`) when the system refuses.
+    /// returns false when the system refuses.
     @discardableResult
     public func start() -> Bool {
         let ref = Unmanaged.passUnretained(self).toOpaque()
@@ -90,7 +89,6 @@ public final class UserInputTap {
         guard let t = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                         eventsOfInterest: Self.mask, callback: cb, userInfo: ref)
         else {
-            error = "cannot create the input tap (grant Accessibility or Input Monitoring)"
             return false
         }
         tap = t

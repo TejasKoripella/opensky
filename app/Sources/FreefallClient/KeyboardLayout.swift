@@ -62,9 +62,7 @@ public final class KeyboardLayout {
         }
     }
 
-    /// Key stroke (code + layer modifiers) that types `char` on the current
-    /// layout, or nil when no single key does. Safe to call from any thread.
-    public func stroke(for char: String) -> KeyStroke? {
+    private func ensureWarm() {
         if Thread.isMainThread {
             refreshOnMain()
         } else {
@@ -73,6 +71,12 @@ public final class KeyboardLayout {
             lock.unlock()
             if needsWarm { DispatchQueue.main.sync { self.refreshOnMain() } }
         }
+    }
+
+    /// Key stroke (code + layer modifiers) that types `char` on the current
+    /// layout, or nil when no single key does. Safe to call from any thread.
+    public func stroke(for char: String) -> KeyStroke? {
+        ensureWarm()
         lock.lock()
         defer { lock.unlock() }
         return cache[char.lowercased()]
@@ -180,14 +184,7 @@ public final class KeyboardLayout {
     }
 
     public var currentLayoutID: String {
-        if Thread.isMainThread {
-            refreshOnMain()
-        } else {
-            lock.lock()
-            let needsWarm = !warmed
-            lock.unlock()
-            if needsWarm { DispatchQueue.main.sync { self.refreshOnMain() } }
-        }
+        ensureWarm()
         lock.lock()
         defer { lock.unlock() }
         return layoutID

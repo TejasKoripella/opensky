@@ -14,14 +14,11 @@ enum Probe {
         let match: (AXNode) -> Bool = { $0.identifier == id || ($0.title == id && !$0.title.isEmpty) }
         // An app can take a moment to answer AX after launch: retry for 3 s.
         for _ in 0..<15 {
-            if let n = windows(of: root).lazy.compactMap({ $0.first(where: match) }).first { return n }
+            if let n = root.allWindows.lazy.compactMap({ $0.first(where: match) }).first { return n }
             usleep(200_000)
         }
         fail("no element '\(id)' in \(name)")
     }
-
-    /// AXWindows, else window-role children (some apps only expose the latter).
-    static func windows(of root: AXNode) -> [AXNode] { root.allWindows }
 
     static func dump(app name: String, depth: Int) {
         let root = AXNode.application(pid: app(name).processIdentifier)
@@ -33,7 +30,7 @@ enum Probe {
         }
         // Windows only: the menu bar holds system menus (recent items etc.).
         print(root.description)
-        let wins = windows(of: root)
+        let wins = root.allWindows
         if wins.isEmpty { print("  (no AX windows)") }
         for w in wins { walk(w, 1) }
     }

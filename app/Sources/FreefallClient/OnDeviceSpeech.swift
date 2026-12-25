@@ -28,13 +28,6 @@ public enum SpeechFallback {
         case setUp
     }
 
-    /// The paths in the order they are tried. The first two run in the brain.
-    public enum Path: String, CaseIterable {
-        case configured, downloadedLocal, appleOnDevice, setUp
-    }
-
-    public static let order: [Path] = [.configured, .downloadedLocal, .appleOnDevice, .setUp]
-
     /// Said once per session the first time Apple's speech is used.
     public static let notice = "Using Apple's on-device speech until your speech setting works (Settings > Voice)."
 

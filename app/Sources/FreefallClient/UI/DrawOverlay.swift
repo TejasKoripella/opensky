@@ -345,7 +345,7 @@ public final class DrawOverlayController {
 
     /// Left click: dismiss. Right click: the menu. Cards handle their own clicks.
     func handle(_ e: NSEvent, in panel: DrawPanel) -> Bool {
-        guard e.type == .leftMouseDown || e.type == .rightMouseDown || (e.type == .leftMouseDown && e.modifierFlags.contains(.control)) else {
+        guard e.type == .leftMouseDown || e.type == .rightMouseDown else {
             return false
         }
         let p = Displays.pointer

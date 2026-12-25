@@ -610,8 +610,6 @@ public final class ClientSession {
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }
 
-    public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
-
     /// Planner context from the local memory ("" clears it on the brain).
     public func setMemory(_ text: String) {
         send(EventType.memorySet, ["text": text.prefixScalars(WireLimits.memoryChars)])  // the brain refuses longer
@@ -749,7 +747,6 @@ public final class ClientSession {
     var lastTable: (id: String, entries: [ElementEntry<AXNode>], size: [Int])?
     var readingElements = false
     var pendingElements: (seq: UInt32, mapping: Mapping)?
-    public private(set) var elementReads: [Double] = []  // ms per table read, for logs and benches
 
     /// After each frame, read the target app's element table for it and send
     /// it when it changed (else a short `unchanged` note, so the brain knows
@@ -768,15 +765,11 @@ public final class ClientSession {
         readingElements = true
         let target = config.targetApp
         axWork.async { [weak self] in
-            let t0 = Date()
             let app = AXSearch.app(target: target, bound: bound)
             let (entries, truncated) = ElementReader.table(of: app, mapping: mapping)
-            let ms = Date().timeIntervalSince(t0) * 1000
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.readingElements = false
-                self.elementReads.append(ms)
-                if self.elementReads.count > 200 { self.elementReads.removeFirst(100) }
                 self.publishTable(seq: seq, mapping: mapping, entries: entries, truncated: truncated)
                 if let next = self.pendingElements {
                     self.pendingElements = nil

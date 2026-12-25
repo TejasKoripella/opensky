@@ -275,9 +275,6 @@ public final class OverlayController {
     /// pill can reach the model through a frame.
     public private(set) var visibleToCapture = false
 
-    /// Window numbers to exclude from capture by id (belt and braces).
-    public var windowNumbers: [Int] { panels.map(\.windowNumber) }
-
     func rebuild() {
         for p in panels {
             p.orderOut(nil)

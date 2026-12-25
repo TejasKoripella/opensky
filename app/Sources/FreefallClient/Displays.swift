@@ -36,18 +36,5 @@ public enum Displays {
         DisplayInfo(id: d.id, widthPt: d.widthPt, heightPt: d.heightPt, scale: d.scale, originX: d.x, originY: d.y)
     }
 
-    /// The NSScreen for a display id.
-    public static func screen(for id: CGDirectDisplayID) -> NSScreen? {
-        NSScreen.screens.first {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
-        }
-    }
-
-    /// Quartz global (top-left origin) -> AppKit global (bottom-left of the main screen).
-    public static func toAppKit(_ p: CGPoint) -> CGPoint {
-        let mainH = CGDisplayBounds(CGMainDisplayID()).height
-        return CGPoint(x: p.x, y: mainH - p.y)
-    }
-
     public static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 }
