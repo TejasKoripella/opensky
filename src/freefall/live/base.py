@@ -8,10 +8,19 @@ agent transcripts, agent audio, function calls, barge-in, usage). The
 
 from __future__ import annotations
 
+import array
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Protocol, Sequence
 
 from ..types import Frame, ToolSpec
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:  # Python 3.13+
+    _audioop = None
 
 # $ per 1M tokens, from research/08-pricing.md (paid tier, 2026-12-14).
 # Keys: in_text, in_audio, in_image, out_text, out_audio.
@@ -104,12 +113,30 @@ def resample_pcm16(pcm: bytes, src: int, dst: int) -> bytes:
     """Linear resample of mono PCM16LE. Cheap and good enough for speech."""
     if src == dst or not pcm:
         return pcm
-    import array
-
-    a = array.array("h")
-    a.frombytes(pcm[: len(pcm) // 2 * 2])
-    n = len(a)
+    even = len(pcm) // 2 * 2
+    if not even:
+        return b""
+    n = even // 2
     m = max(1, int(n * dst / src))
+    data = pcm[:even]
+    if src > dst > 0 and src % dst == 0 and n >= m * (src // dst):
+        a = array.array("h")
+        a.frombytes(data)
+        step = src // dst
+        return a[: m * step : step].tobytes()
+    if _audioop is not None and src > 0 and dst > 0:
+        src_pcm = data if src >= dst else data + data[-2:]
+        out, _ = _audioop.ratecv(src_pcm, 2, 1, src, dst, None)
+        if len(out) >= 2 * m:
+            return out[: 2 * m]
+    a = array.array("h")
+    a.frombytes(data)
+    if 2 * src == 3 * dst and n >= 2:
+        out = array.array("h", [0]) * m
+        out[::2] = a[:-1:3]
+        for i, x0, x1 in zip(range(1, m, 2), a[1::3], a[2::3]):
+            out[i] = int((x0 + x1) / 2)
+        return out.tobytes()
     out = array.array("h", bytes(2 * m))
     ratio = src / dst
     for i in range(m):
