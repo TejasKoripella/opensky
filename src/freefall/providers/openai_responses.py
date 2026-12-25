@@ -1,6 +1,7 @@
 """Stream text commands from the OpenAI Responses SSE endpoint."""
 
 import json
+import math
 import os
 from dataclasses import asdict
 
@@ -50,7 +51,7 @@ class OpenAIResponses:
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
         # Pooled: a turn does not pay for a new TLS handshake.
-        async with client(self.base_url).stream(
+        async with client(self.base_url, math.inf).stream(
             "POST",
             f"{self.base_url}/responses",
             headers={"Authorization": f"Bearer {key}"},

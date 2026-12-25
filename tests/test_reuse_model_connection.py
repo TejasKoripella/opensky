@@ -4,6 +4,7 @@ died in between does not cost the user anything new."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import socket
 import struct
@@ -56,8 +57,8 @@ def events(path: str, text: str) -> tuple[bytes, bytes]:
 class Server:
     """Answers request number n the way `plan[n]` says; the last way repeats."""
 
-    def __init__(self, *plan: str, texts: tuple[str, ...] = ("hi\n",), close_idle: bool = False):
-        self.plan, self.texts, self.close_idle = plan, texts, close_idle
+    def __init__(self, *plan: str, texts: tuple[str, ...] = ("hi\n",), idle: str = ""):
+        self.plan, self.texts, self.idle = plan, texts, idle
         self.conns = self.requests = 0
         self.open: set[asyncio.StreamWriter] = set()
         self.closed = asyncio.Event()  # a connection ended
@@ -95,7 +96,9 @@ class Server:
                     w.write(b"HTTP/1.1 503 Busy\r\ncontent-length: 4\r\n\r\nbu")
                     return
                 text, final = events(head.split()[1], self.texts[min(n, len(self.texts) - 1)])
-                w.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+                w.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n")
+                w.write(b"connection: close\r\n" if self.idle == "header" else b"")
+                w.write(b"transfer-encoding: chunked\r\n\r\n")
                 w.write(b"%x\r\n%s\r\n" % (len(text), text))
                 if how == CUT:
                     await w.drain()
@@ -109,7 +112,12 @@ class Server:
                     return
                 w.write(b"0\r\n\r\n")
                 await w.drain()
-                if self.close_idle:
+                if self.idle == "408":  # some proxies say so before they close
+                    await asyncio.sleep(0.03)
+                    w.write(b"HTTP/1.1 408 Request Timeout\r\ncontent-length: 0\r\n\r\n")
+                elif self.idle == "half":
+                    w.write_eof()
+                elif self.idle == "close":
                     return
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
@@ -154,6 +162,29 @@ class ReuseTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch("httpcore._async.http11.time", mock.Mock(monotonic=lambda: now + 40)):
                 await ask(p)
             self.assertEqual(s.conns, 2)
+
+    async def test_calls_without_a_second_try_share_only_a_recent_connection(self):
+        async with Server(OK) as s:
+            now, p = time.monotonic(), providers(s.url)[0]
+            post = lambda: _http.client(s.url).post(s.url + "/chat/completions", json={})  # noqa: E731
+            steps = ((0, "post", 1), (4, "ask", 1), (8, "post", 1), (20, "ask", 1), (32, "post", 2), (33, "ask", 2))
+            for later, kind, conns in steps:
+                clock = mock.Mock(monotonic=lambda t=now + later: t, time=time.time)
+                with (
+                    mock.patch("httpcore._async.http11.time", clock),
+                    mock.patch.object(_http, "time", clock),
+                    mock.patch.object(_http, "_network", return_value=("10.0.0.1", 0.0)),
+                ):
+                    await (post() if kind == "post" else ask(p))
+                self.assertEqual(s.conns, conns, (later, kind))
+
+    async def test_a_replaced_client_lets_go_of_its_connection(self):
+        async with Server(OK) as s:
+            await _http.client(s.url).post(s.url + "/chat/completions", json={})
+            await _http.client(s.url, -1).post(s.url + "/chat/completions", json={})
+            gc.collect()
+            await asyncio.wait_for(s.closed.wait(), 1)
+            self.assertEqual(len(s.open), 1)
 
     async def test_two_calls_at_once_do_not_share_a_stream(self):
         async with Server(SLOW, texts=("one\n", "two\n")) as s:
@@ -233,15 +264,15 @@ class DrainTests(unittest.IsolatedAsyncioTestCase):
 
 class DeadConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_connection_the_server_closed_while_idle_is_replaced(self):
-        for i in range(4):
-            async with Server(OK, close_idle=True) as s:
-                p = providers(s.url)[i]
-                with self.subTest(p.name):
-                    await ask(p)
-                    await asyncio.wait_for(s.closed.wait(), 1)
-                    await asyncio.sleep(0.05)
-                    self.assertEqual(await ask(p), "hi\n")
-                    self.assertEqual((s.conns, s.requests), (2, 2))  # nothing was sent twice
+        for idle in ("close", "half", "408", "header"):
+            for i in range(4):
+                async with Server(OK, idle=idle) as s:
+                    p = providers(s.url)[i]
+                    with self.subTest(idle=idle, provider=p.name):
+                        await ask(p)
+                        await asyncio.sleep(0.08)
+                        self.assertEqual(await ask(p), "hi\n")
+                        self.assertEqual((s.conns, s.requests), (2, 2))  # nothing was sent twice
 
     async def test_connection_that_dies_as_the_request_goes_out_does_not_fail_the_task(self):
         for how in (RESET, FIN):
