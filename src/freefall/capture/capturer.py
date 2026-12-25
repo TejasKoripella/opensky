@@ -49,6 +49,7 @@ class Capturer:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
+        self._encoded: tuple[Image.Image, int, bytes] | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
         self.last_error: str | None = None
 
@@ -67,7 +68,12 @@ class Capturer:
             if newest is not None:
                 newest.meta["verified_t"] = t
             return None
-        jpeg = encode_jpeg(img, self.jpeg_quality)
+        encoded = self._encoded
+        if encoded is not None and encoded[0] is img and encoded[1] == self.jpeg_quality:
+            jpeg = encoded[2]
+        else:
+            jpeg = encode_jpeg(img, self.jpeg_quality)
+            self._encoded = (img, self.jpeg_quality, jpeg)
         self.stats["encode_ms"] = round((time.monotonic() - t1) * 1000, 1)
         self.stats["kept"] += 1
         frame = Frame(
