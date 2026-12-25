@@ -35,6 +35,7 @@ class Screen:
     def __init__(self) -> None:
         self.video, self.drawn, self.scrolled = VIDEO, [], 0
         self.controls, self.windows, self.tick = [NEXT, PLAY, CLOCK, NAME], 1, 0
+        self.spinner, self.cut_off, self.behind = None, False, 0  # behind: how many pictures older the controls are
 
     def jpeg(self) -> bytes:
         self.tick += 1
@@ -48,6 +49,8 @@ class Screen:
             for i in range(0, w, 40):
                 for j in range(0, h, 40):
                     d.rectangle((x + i, y + j, x + i + 39, y + j + 39), fill=tuple(r.randrange(256) for _ in range(3)))
+        if self.spinner:
+            d.rectangle(self.spinner, fill=(self.tick * 90 % 256, 0, 0))
         for box in self.drawn:
             d.rectangle(box, fill=(200, 220, 255))
         out = io.BytesIO()
@@ -58,28 +61,38 @@ class Screen:
 class Model:
     name, supports_images, supports_audio_in, coordinate_space = "fake:model", True, False, "pixels"
 
-    def __init__(self, reply: str, happens) -> None:
-        self.reply, self.happens = reply, happens
+    def __init__(self, reply: str, happens, midway=None) -> None:
+        self.reply, self.happens, self.midway = reply, happens, midway
 
     async def stream(self, messages, **_):
         await asyncio.sleep(0.05)
         self.happens()
         await asyncio.sleep(0.12)
-        for line in self.reply.splitlines(keepends=True):
+        for i, line in enumerate(self.reply.splitlines(keepends=True)):
+            if i == 1 and self.midway:
+                await asyncio.sleep(0.1)  # the first line has been looked at by now
+                self.midway()
+                await asyncio.sleep(0.05)
             yield line
             await asyncio.sleep(0.01)
 
 
-async def turn(reply="click 260 618\n", happens=lambda s: None, before=lambda s: None, ask=lambda s: None, tables="pushed"):
+async def turn(
+    reply="click 260 618\n", happens=lambda s: None, before=lambda s: None, ask=lambda s: None, tables="pushed", midway=None
+):
     """What of `reply` ran. `before`: the screen before the last action;
-    `ask`: what that action did; `happens`: while the model thinks."""
+    `ask`: what that action did; `happens`: while the model thinks;
+    `midway`: between the first and the second line of its reply."""
     clock, ring, store, screen = SessionClock(), FrameRing(8), ElementStore(), Screen()
     kill, ran = KillSwitch(), []
     before(screen)
 
     def table():
         return parse_table(
-            dict(table="t", frame_seq=ring.seq, frame=[W, H], elements=[dict(c) for c in screen.controls])
+            dict(
+                table="t", frame_seq=max(0, ring.seq - screen.behind), frame=[W, H], truncated=screen.cut_off,
+                elements=[dict(c) for c in screen.controls],
+            )  # fmt: skip
         )
 
     async def look():
@@ -97,7 +110,7 @@ async def turn(reply="click 260 618\n", happens=lambda s: None, before=lambda s:
             await asyncio.sleep(0.01)
 
     brain = Brain(
-        provider=Model(reply, lambda: happens(screen)), decider=None, ring=ring, gate=SafetyGate(), clock=clock,
+        provider=Model(reply, lambda: happens(screen), midway and (lambda: midway(screen))), decider=None, ring=ring, gate=SafetyGate(), clock=clock,
         executor=Executor(DryRunBackend(), clock=clock, killswitch=kill, live=False), telemetry=None, killswitch=kill,
         config=BrainConfig(dry_run=False, platform="macos", replan_check=False),
         printer=lambda _: None, elements=store if tables == "pushed" else None,
@@ -223,6 +236,23 @@ class ReplyBesideVideo(unittest.TestCase):
     def test_no_controls_to_compare(self):
         self.dropped(before=lambda s: setattr(s, "controls", []))
         self.dropped(tables="read", before=lambda s: setattr(s, "controls", []))
+
+    def test_something_else_that_starts_to_move(self):
+        self.dropped(happens=lambda s: setattr(s, "spinner", (300, 200, 420, 290)))
+
+    def test_change_while_the_reply_is_still_being_written(self):
+        two = 'click 260 618\ntap "Next"\n'
+        self.runs(reply=two, midway=lambda s: None)
+        self.dropped(
+            dict(reply=two, midway=lambda s: setattr(s, "controls", [{**NEXT, "enabled": False}, *s.controls[1:]])),
+            dict(reply=two, midway=lambda s: setattr(s, "windows", 2)),
+        )
+
+    def test_list_of_controls_that_is_cut_off(self):
+        self.dropped(before=lambda s: setattr(s, "cut_off", True), happens=lambda s: setattr(s, "cut_off", False))
+
+    def test_controls_read_before_the_picture(self):
+        self.dropped(before=lambda s: setattr(s, "behind", 1000), happens=lambda s: setattr(s, "behind", 0))
 
     def test_whole_screen_without_tables(self):
         self.dropped(tables="none")
