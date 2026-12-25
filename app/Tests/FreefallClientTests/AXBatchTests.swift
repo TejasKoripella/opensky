@@ -103,6 +103,8 @@ import Testing
         }
     }
 
+    /// Tests that loop over many of these yield between them: on a machine
+    /// with few cores they would starve the tests that wait in real time.
     static func randomApp(_ seed: UInt64) -> App {
         var g = Seeded(x: seed &* 7919 &+ 1)
         let app = App()
@@ -137,8 +139,9 @@ import Testing
 
     // MARK: the element walk
 
-    @Test func theWalkListsTheSameAsOneReadAtATimeWhateverTheBatchAnswers() {
-        for seed in 0..<20 {
+    @Test func theWalkListsTheSameAsOneReadAtATimeWhateverTheBatchAnswers() async {
+        for seed in 0..<60 {
+            await Task.yield()  // see randomApp
             let app = Self.randomApp(UInt64(seed))
             let want = app.walk(app.unbatched)
             for (k, fault) in Self.faults.enumerated() {
@@ -224,8 +227,9 @@ import Testing
         return out
     }
 
-    @Test func theScanFindsTheSameFieldsAndCapWhateverTheBatchAnswers() {
-        for seed in 0..<20 {
+    @Test func theScanFindsTheSameFieldsAndCapWhateverTheBatchAnswers() async {
+        for seed in 0..<60 {
+            await Task.yield()  // see randomApp
             let app = Self.randomApp(UInt64(seed))
             for cap in [1500, 25] {
                 let want = Self.oneByOne(app, maxNodes: cap)
@@ -240,15 +244,15 @@ import Testing
     /// Out of time, the scan has found at least every field the old one had,
     /// also in long lists and when each extra attribute costs 20% or 50% more.
     /// It says it is complete only when it saw everything.
-    /// Few seeds: these loops never yield, and more of them starve the tests
-    /// that wait in real time on a machine with few cores.
-    @Test func atEveryDeadlineTheScanHasSeenAtLeastAsMuch() {
-        for seed in 0..<12 {
+    @Test func atEveryDeadlineTheScanHasSeenAtLeastAsMuch() async {
+        for seed in 0..<60 {
+            await Task.yield()  // see randomApp
             let app = Self.randomApp(UInt64(seed))
             let all = Self.oneByOne(app)
             for extra in [0, 0.2, 0.5] {
+                await Task.yield()
                 app.extra = extra
-                for deadline in stride(from: 5.0, through: 800, by: 35) {
+                for deadline in stride(from: 5.0, through: 410, by: 15) {
                     let old = Self.oneByOne(app, deadline: deadline)
                     let new = app.scan(app.batch, deadline: deadline)
                     #expect(Array(new.rects.prefix(old.rects.count)) == old.rects, "seed \(seed), extra \(extra), deadline \(deadline)")
