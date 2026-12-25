@@ -120,6 +120,16 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
 KEYLESS_VENDORS = {"openai-compatible"}
 
 
+def _reply(resp: httpx.Response) -> dict:
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise RuntimeError(f"STT HTTP {resp.status_code}: the reply was not a JSON object")
+    return data
+
+
 class OpenAITranscription:
     def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "openai", language: str = ""):
         self.model = model
@@ -157,7 +167,7 @@ class OpenAITranscription:
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
-        return (resp.json().get("text") or "").strip()
+        return (_reply(resp).get("text") or "").strip()
 
 
 class GeminiTranscription:
@@ -209,7 +219,7 @@ class GeminiTranscription:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         parts = [
             part.get("text", "")
-            for cand in resp.json().get("candidates", [])
+            for cand in _reply(resp).get("candidates", [])
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]
@@ -377,7 +387,7 @@ class DeepSeekTranscription:
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
-        return (resp.json().get("text") or "").strip()
+        return (_reply(resp).get("text") or "").strip()
 
 
 class SpeechOff(RuntimeError):
