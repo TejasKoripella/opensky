@@ -60,7 +60,7 @@ KEYS_UP_S = 2.0  # how long a step waits for the talk keys to be up
 LONG_AGO_S = 1.0  # a first step done this long ago shows: the model gets a new picture
 ASKING_S = 60.0  # a request may take this long to say, on top of a task's own time
 STILL_ASKING = "(still being said)"
-KEY_NAMES = {"control": "Ctrl", "command": "Win", "option": "Alt", "return": "Enter", "escape": "Esc"}
+KEY_NAMES = {"control": "Ctrl", "cmd": "Win", "command": "Win", "option": "Alt", "return": "Enter", "escape": "Esc"}
 OPEN_HINT = (
     'open "Name" starts an app or switches to it (open "Notepad"), open "https://example.com" opens a page. '
     "Prefer it to the Start menu."
