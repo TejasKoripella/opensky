@@ -29,18 +29,23 @@ class LiveConnection(ClientConnection):
     carry Live's audio (400 kbit/s up), a 5 s stall with 1 s of latency kept
     pongs away for up to 25 s.
 
-    Until the first pong, silence proves nothing: the server or a proxy may
-    never answer pings."""
+    A server that talks but has never answered a ping may just be quiet: its
+    silence does not count while the connection is open."""
 
     quiet_limit_s = 30.0
     check_s = 2.0
     went_quiet = False
     _heard = False
+    _spoke = False
     _answers_pings = False
 
     def data_received(self, data: bytes) -> None:
         self._heard = True
         super().data_received(data)
+
+    def process_event(self, event: Any) -> None:
+        self._spoke = self.response is not None  # the first event is the handshake's reply
+        super().process_event(event)
 
     def acknowledge_pings(self, data: bytes) -> None:
         self._answers_pings = True
@@ -57,7 +62,8 @@ class LiveConnection(ClientConnection):
             await asyncio.sleep(self.check_s)
             # While paused, we are the ones not reading.
             heard = self._heard or self.recv_messages.paused
-            quiet = 0.0 if heard or not self._answers_pings else quiet + self.check_s
+            no_pongs = self._spoke and not self._answers_pings and self.protocol.state is State.OPEN
+            quiet = 0.0 if heard or no_pongs else quiet + self.check_s
             self._heard = False
         self.went_quiet = True
         self.transport.abort()  # recv() and send() raise ConnectionClosed

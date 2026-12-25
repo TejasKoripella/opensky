@@ -45,14 +45,15 @@ class NoPongs(ServerConnection):
 
 GEMINI_SETUP = [{"setupComplete": {}}, {"sessionResumptionUpdate": {"newHandle": "h", "resumable": True}}]
 DUPLEX_SETUP = [{"event_type": "interaction.created", "interaction_id": "i1"}]
+OPENAI_SETUP = [{"type": "session.updated"}]
 BACKENDS = {
     "gemini": (GEMINI_SETUP, lambda url: gemini.GeminiLiveBackend(api_key="x", base_url=url)),
     "duplex": (
         DUPLEX_SETUP,
         lambda url: interactions.GeminiInteractionsBackend(api_key="x", base_url=url + "/interactions/live"),
     ),
-    "openai": ([], lambda url: openai.OpenAIRealtimeBackend(api_key="x", base_url=url)),
-    "qwen": ([], lambda url: qwen.QwenOmniBackend(api_key="x", base_url=url)),
+    "openai": (OPENAI_SETUP, lambda url: openai.OpenAIRealtimeBackend(api_key="x", base_url=url)),
+    "qwen": (OPENAI_SETUP, lambda url: qwen.QwenOmniBackend(api_key="x", base_url=url)),
 }
 
 
@@ -77,6 +78,7 @@ class Link:
         self.got: list[list[dict]] = []  # messages per connection
         self.first: list[dict] = []
         self.silent: asyncio.Event = asyncio.Event()
+        self.die_on_connect = False  # only the handshake gets through
         self.refuse = False  # new connections fail at once
         self.accepted = 0
         self.rate = 1 << 30  # bytes per second towards the server
@@ -145,7 +147,7 @@ class Link:
         loop = asyncio.get_running_loop()
         try:
             while data := await loop.sock_recv(a, 4096):
-                if dead.is_set():
+                if dead.is_set() or (self.die_on_connect and not data.startswith((b"GET ", b"HTTP/"))):
                     return
                 await loop.sock_sendall(b, data)
                 await asyncio.sleep(len(data) / self.rate)
@@ -324,6 +326,46 @@ class HealthySessions(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.2)
 
         await self.all_stay_open(act=hang)
+
+
+class DiesBeforeTheFirstPong(unittest.IsolatedAsyncioTestCase):
+    async def test_during_setup(self):
+        # Nobody closes it: the setup is still being sent, which has no time limit.
+        for name, (_, make) in BACKENDS.items():
+            with self.subTest(name), fast_links():
+                async with Link(NoPongs) as net:
+                    net.die_on_connect = True
+                    b = make(f"ws://127.0.0.1:{net.port}")
+                    start = asyncio.create_task(b.connect("x" * 4_000_000, []))
+                    done, _ = await asyncio.wait({start}, timeout=4)
+                    await self.end(b, start)
+                    self.assertTrue(done, "still connecting")
+
+    async def test_after_setup_then_live_is_turned_off(self):
+        for name, (setup, make) in BACKENDS.items():
+            with self.subTest(name), fast_links():
+                async with Link(NoPongs) as net:
+                    net.first = setup
+                    b = make(f"ws://127.0.0.1:{net.port}")
+                    await b.connect("", [])
+                    ws = b.session._ws if name == "gemini" else b._ws
+                    await until(lambda ws=ws: ws._spoke)
+                    net.die()
+                    talk = asyncio.create_task(b.send_audio(b"\x01\x02" * 2_000_000, b.audio_rate))
+                    await until(lambda ws=ws: ws.paused)  # the send buffers are full
+                    close = asyncio.create_task(b.close())
+                    done, _ = await asyncio.wait({close}, timeout=4)
+                    ws.transport.abort()
+                    await self.end(b, talk, close)
+                    self.assertTrue(done, "still closing")
+
+    async def end(self, b, *tasks):
+        """Let go of a socket that hangs, so that a failure cannot hang the tests."""
+        for t in tasks:
+            t.cancel()
+        for t in [t for t in asyncio.all_tasks() if "keepalive" in repr(t)]:
+            t.cancel()
+        await asyncio.wait(tasks, timeout=1)
 
 
 class Reconnecting(unittest.IsolatedAsyncioTestCase):
