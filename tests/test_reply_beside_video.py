@@ -83,13 +83,14 @@ class Model:
 
 async def turn(
     reply="click 260 618\n", happens=lambda s: None, before=lambda s: None, ask=lambda s: None, tables="pushed", midway=None,
-    press=lambda s: None, space="pixels", asks=False, pause=0.0,
+    press=lambda s: None, space="pixels", asks=False, pause=0.0, early=None,
 ):  # fmt: skip
     """What of `reply` ran. `before`: the screen the last reply was about;
     `press`: what the first action of that reply did, `ask`: what its last one did; `happens`: while the model thinks;
     `midway`: between the first and the second line of its reply. `space`:
     the coordinates it writes; `asks`: the safety gate wants the user's yes;
-    `pause`: seconds between the two actions."""
+    `pause`: seconds between the two actions; `early`: the picture alone
+    showed that the last one landed, this many seconds ago."""
     clock, ring, store, screen = SessionClock(), FrameRing(8), ElementStore(), Screen()
     kill, ran = KillSwitch(), []
     before(screen)
@@ -151,10 +152,12 @@ async def turn(
             ask(screen)
             await film(6)
             brain.task, brain._look_twice = "Go on", True
+            if early is not None:
+                brain._landed_early, brain._last_dispatch_t = (True, None), clock.now() - early
             await brain._turn(2)
     finally:
         filming.cancel()
-    assert bool(ran) != brain._stale_look
+    assert bool(ran) != brain._stale_look or midway and ran and brain._stale_look
     return ran
 
 
@@ -347,6 +350,32 @@ class ReplyBesideVideo(unittest.TestCase):
         for more, cut in ((off, True), (off[:200], False)):
             table = parse_table(dict(table="t", frame_seq=1, frame=[W, H], elements=[NEXT, *more]))
             self.assertEqual((len(table), table.truncated), (1, cut))
+
+    # ---- and the last look was early (test_land_on_picture)
+    def test_video_after_an_early_look(self):
+        self.runs(early=0.4)  # beside the video, as ever
+        self.dropped(*(dict(reply=r, early=0.4) for r in (
+            "click 1000 500\n", "press #2\n", 'tap "Next"\ntap "Play"\n', "click 260 618\npress return\n",
+            'fill "Name" "Ann\\n"\n', 'done "ok"\n', 'answer "ok"\n', 'answer "ok"\nclick 260 618\n',
+        )), dict(asks=True, early=0.4))  # fmt: skip
+
+        def button(title):
+            return lambda s: setattr(s, "controls", [{**NEXT, "title": title}, *s.controls[1:]])
+
+        self.dropped(*(dict(before=button(t), early=0.4) for t in ("Send", "Delete", "Buy now", "Sign in")))
+        self.dropped(happens=button("Delete"), early=0.4)
+
+    def test_done_on_a_still_page_after_an_early_look(self):
+        self.runs(*(dict(reply=r, early=0.4, before=lambda s: setattr(s, "video", None)) for r in ('done "ok"\n', 'answer "ok"\n')))
+
+    def test_action_after_an_answer_is_still_looked_at(self):
+        def dialog(s):
+            s.drawn = [(300, 200, 620, 390)]
+
+        ran = asyncio.run(turn(
+            reply='answer "ok"\nclick 260 618\n', before=lambda s: setattr(s, "video", None), midway=dialog, early=2,
+        ))  # fmt: skip
+        self.assertEqual(ran, ['answer "ok"'])
 
     def test_whole_screen_without_tables(self):
         self.dropped(tables="none")

@@ -23,7 +23,7 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
-from ..capture.gate import changed_beyond, changed_inside, drawn_over, moving_box
+from ..capture.gate import changed_apart, changed_beyond, changed_inside, drawn_over, moving_box
 from ..clock import ActionTiming, SessionClock
 from .. import draw, instant
 from ..commands import (
@@ -355,6 +355,10 @@ def _moving(shots: list[Frame]) -> tuple[int, int, int, int] | None:
         return moving_box([f.jpeg for f in shots])
     except Exception:
         return None
+
+
+def _screen(table: ElementTable | None) -> frozenset | None:
+    return screen_of(table) if table is not None else None
 
 
 def _overlaps(el: dict, area: tuple[float, float, float, float]) -> bool:
@@ -838,6 +842,14 @@ class Brain:
         self._leads_on: dict[str, bool] = {}  # by name: whether pressing it changed the controls in this run
         self._screen_at_press: frozenset | None = None  # the screen when the last action ran
         self._shots_at_press: list[Frame] = []  # the pictures right before it: what moved then moves by itself
+        self._acted = False  # an action was sent since the last wait for one to land
+        self._landing: Command | None = None  # that action, when a picture alone can show that it landed
+        self._landing_shots: list[Frame] = []  # the pictures right before it, however old: a clock ticks once a second
+        self._landing_box: tuple[int, int, int, int] | None = None  # the field it typed into, when known
+        self._landing_seen: tuple[tuple, Frame | None] = ((), None)  # the pictures compared last, and the answer
+        self._landed_seq = 0  # the newest picture when that wait ended
+        self._landed_early: tuple | None = None  # what that wait was for, when a picture ended it
+        self._rests: dict[tuple, bool] = {}  # by action and app: whether the first new picture was all of it
         self._shots_at_look: list[Frame] = []  # the pictures right before the model was last asked
         self._stale_look = False  # this reply was about a screen that has changed since
         self._shown_controls: set[tuple] = set()  # what was on the screen this turn's reply is about
@@ -2052,7 +2064,7 @@ class Brain:
         changes0 = getattr(self.ring, "changes", None)  # counted, not timed: see _settle
         seq0 = getattr(self.ring, "seq", None)
         if cmd.verb in MUTATING:
-            self._shots_at_press = self._last_shots()
+            self._shots_at_press, self._landing_shots = self._last_shots(), self.ring.latest(MOTION_SHOTS)
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         else:
@@ -2134,6 +2146,7 @@ class Brain:
             # post time, seq and change count always describe that one line.
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
+            self._note_landing(cmd, res)
             if res.error is None:
                 on_screen = self.table.elements.values() if self.table is not None else None
                 self._at_press = {identity(e) for e in on_screen} if on_screen is not None else None
@@ -2526,7 +2539,13 @@ class Brain:
                 if item is None:
                     return
                 cmd, timing, assessment, plan = item
-                if first and cmd.verb in ACTS:
+                ends = cmd.verb in ("answer", "el_answer", "done") and self._landed_early is not None
+                if first and ends:
+                    # Dropped by any change, a video too. The first action after it is still looked at below.
+                    await self._rest_of_landing(frame, looked_at)
+                    self._stale_look = await self._moved_on(frame, looked_at)
+                    first = not self._stale_look
+                elif first and cmd.verb in ACTS:
                     # The last step's effect may have come only while the model
                     # thought: what it writes now would do that step again.
                     first, self._stale_look = False, await self._moved_on(frame, looked_at)
@@ -3232,6 +3251,13 @@ class Brain:
             most = max(most, LEADS_ON_S)
         end = loop.time() + most
         moving = _moving(self._shots_at_press)
+        if self._stale_look and self._landed_early is not None:
+            self._rests[self._landed_early] = False  # more came after its first new picture
+        key = (self._landing.verb == "scroll", self.frontmost_app()) if self._landing is not None else None
+        rests = self._rests.get(key) if key is not None else False
+        self._landed_early = None
+        first = first_screen = table = None  # what a wait that ends at a picture would have shown the model
+        late = False
         while not self._stopping() and not self._believe.is_set() and (left := end - loop.time()) > 0:
             table = await self._read_controls()
             now = self.clock.now()
@@ -3240,14 +3266,76 @@ class Brain:
             late = now - self._last_dispatch_t >= most
             arrived = late or self._new_picture() or table is not None and screen_of(table) != self._screen_at_press
             steady = now - (self.ring.last_changed_t or 0.0)
+            if first is None and rests is not False and (shown := self._landing_shown()) is not None:
+                if rests and not arrived:
+                    arrived, self._landed_early = True, key
+                elif steady >= STEADY_S:
+                    first, first_screen = shown, _screen(table)
             if steady >= STEADY_S and arrived:
-                return
+                break
             # A video never stands still: there, new controls must be up and
             # the rest of the picture new as well, and still.
             new = None not in (table, self._screen_at_press) and screen_of(table) != self._screen_at_press
             if new and moving is not None and self._still_beside(moving, now - STEADY_S):
-                return
+                break
             await self._next_change(min(left, max(0.01, STEADY_S - steady) if arrived else POLL_S))
+        if first is not None:
+            if self._more_since(first) or _screen(table) != first_screen:
+                self._rests[key] = False
+            elif late or loop.time() >= end:
+                self._rests[key] = True
+        self._acted, self._landing, self._landed_seq = False, None, self.ring.seq
+
+    async def _rest_of_landing(self, frame: Frame, table: ElementTable | None) -> None:
+        """Before a reply ends the task or answers from a look that a picture
+        allowed early: what a whole wait would have shown may still come."""
+        while not self._stopping() and (left := self._last_dispatch_t + LAND_S - self.clock.now()) > 0:
+            if await self._moved_on(frame, table):
+                return
+            await self._next_change(min(left, POLL_S))
+
+    def _note_landing(self, cmd: Command, res: ExecResult) -> None:
+        """Whether a picture alone may show that `cmd` landed: a scroll, or
+        plain typing, that is the only action since the last wait."""
+        alone, self._acted = not self._acted, True
+        typed = cmd.verb in ("type", "el_type") and stays_put(cmd)
+        self._landing = cmd if alone and res.error is None and (typed or cmd.verb == "scroll") else None
+        el = (cmd.args.get("element") or self._focus) if typed else None
+        self._landing_box = (el["x"], el["y"], el["w"], el["h"]) if el else None
+
+    def _landing_shown(self) -> Frame | None:
+        """The newest picture, when it was taken after the last action and
+        shows more than what moved by itself before it."""
+        posted = self._last_posted_client_t
+        if self._landing is None or posted is None:
+            return None  # without the input's time an older picture could count
+        # By the time each was taken: they can arrive late and out of order.
+        shots = {f.seq: f for f in (*self._landing_shots, *self.ring.latest(1 << 16)) if "captured" in f.meta}
+        taken = sorted(shots.values(), key=lambda f: (f.meta["captured"], f.seq))
+        before = [f for f in taken if f.meta["captured"] <= posted]
+        if not before or len(before) == len(taken):
+            return None
+        # Older ones show what the actions before this one did.
+        own = [f.jpeg for f in before[:-1] if f.seq >= self._landed_seq] + [before[-1].jpeg]
+        now, box = taken[-1], self._landing_box
+        if self._landing_seen[0] != (seen := (posted, len(own), before[-1].seq, now.seq)):
+            try:
+                if box is None:
+                    new = changed_apart(own, now.jpeg)
+                else:
+                    moves = any(changed_inside(a, b, box) for a, b in zip(own, own[1:]))
+                    new = not moves and changed_inside(own[-1], now.jpeg, box)
+            except Exception:
+                new = False
+            self._landing_seen = seen, now if new else None
+        return self._landing_seen[1]
+
+    def _more_since(self, frame: Frame) -> bool:
+        newest = self.ring.newest()
+        try:
+            return newest is not None and newest.seq != frame.seq and changed_beyond(frame.jpeg, newest.jpeg)
+        except Exception:
+            return True
 
     async def _moved_on(self, frame: Frame, table: ElementTable | None) -> bool:
         """Whether the screen a reply was written about is gone."""
@@ -3585,6 +3673,7 @@ class Brain:
         self._changes_at_mutation = self.ring.changes
         self._pressed = self._pressed_among = self._at_press = self._screen_at_press = None
         self._shots_at_press = []
+        self._acted, self._landing = True, None
 
     def _is_surprise(self, el: dict) -> bool:
         """A box that was not on the screen the plan was written about, in a
