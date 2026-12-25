@@ -399,7 +399,6 @@ def build_context(
 
     for h in workflow_context_hints(
         task=task,
-        app=app,
         platform=platform,
         guide=guide,
         installed_apps=installed_apps,

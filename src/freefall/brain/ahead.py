@@ -49,7 +49,6 @@ LATE_VERBS = frozenset({"tap", "fill", "set", "await"})
 # Lines that may follow one of them in the same reply: none carries a place
 # or an element number from the old screenshot.
 AFTER_LATE = LATE_VERBS | {"type", "press", "wait", "say", "note", "task", "open", "done", "answer"}
-MAX_LINES_AHEAD = 80
 WAIT_S = 5.0  # how long a control gets to appear
 MAX_WAIT_S = 15.0
 # After an action the old screen can still be up for a moment, with controls
@@ -58,6 +57,10 @@ MAX_WAIT_S = 15.0
 REACT_S = 0.35
 POLL_S = 0.06  # between reads of a tree nobody pushes
 MAX_TIMES = 500  # presses one `tap "Name" x12` or `until` line may stand for
+# Roles that keep keyboard focus once clicked or pressed (Return there
+# submits the field's form or does nothing; it presses no button).
+# "field", "combobox" and "password" (a password field, listed by role and
+# frame only): the roles the Rust clients (Windows, Linux) report.
 TEXT_ROLES = frozenset(
     {
         "AXTextField",

@@ -86,6 +86,7 @@ from .ahead import (
     POLL_S,
     REACT_S,
     STATIC_ROLES,
+    TEXT_ROLES,
     WAIT_S,
     WORD_ROLE,
     AheadParser,
@@ -211,21 +212,6 @@ BACKGROUND_OPENED = (
     "again to bring it forward; carry on with the task, or write done if opening it was the task."
 )
 
-# Roles that keep keyboard focus once clicked or pressed (Return there
-# submits the field's form or does nothing; it presses no button).
-# "field", "combobox" and "password" (a password field, listed by role and
-# frame only): the roles the Rust clients (Windows, Linux) report.
-TEXT_ROLES = {
-    "AXTextField",
-    "AXTextArea",
-    "AXSearchField",
-    "AXComboBox",
-    "AXSecureTextField",
-    "field",
-    "combobox",
-    "password",
-    "password text",
-}
 # Attributes that client focus reports (`AXSearch.focus`) read directly on the
 # element. When an element has none of these (for example an `id`-only web
 # input), `AXSearch.focus` falls back to a named ancestor that the element
@@ -974,7 +960,6 @@ class Brain:
         self._model_failed = False  # the last turn ended because the model call failed
         self._turn_commands = 0  # command lines of the current turn handed to the dispatcher
         self._blip_sleep = asyncio.sleep  # the wait before planning a turn again after a model blip; tests replace it
-        self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
@@ -997,7 +982,6 @@ class Brain:
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
-        self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
@@ -1351,8 +1335,8 @@ class Brain:
         if line not in self.feedback:
             self.feedback.append(line)
 
-    def _hit(self, x: int, y: int) -> dict | None:
-        """The smallest element of this turn's table under a point, or None."""
+    def _smallest_under(self, x: int, y: int) -> tuple[int, dict] | None:
+        """The smallest element (number, dict) of this turn's table under a point, or None."""
         table = self.table
         if table is None:
             return None
@@ -1361,16 +1345,12 @@ class Brain:
             for n, el in table.elements.items()
             if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
         ]
-        return min(hits, key=lambda h: (h[0], h[1]))[2] if hits else None
+        return min(hits, key=lambda h: (h[0], h[1]))[1:] if hits else None
 
-    def _under(self, cmd: Command) -> str:
-        """For a pixel click, the smallest element of this turn's table under
-        the point (`button "Delete selected"`); "" when there is no table, no
-        element there, or the command is not a click."""
-        if cmd.verb not in ("click", "double") or "x" not in cmd.args:
-            return ""
-        el = self._hit(cmd.args["x"], cmd.args["y"])
-        return element_describe(el) if el else ""
+    def _hit(self, x: int, y: int) -> dict | None:
+        """The smallest element of this turn's table under a point, or None."""
+        found = self._smallest_under(x, y)
+        return found[1] if found else None
 
     watches_typing = False  # looks at the picture for typed text when the app does not say what a field holds
 
@@ -1656,18 +1636,13 @@ class Brain:
         the client then flies to the element's exact frame (re-read when it
         runs) instead of the model's pixel guess. The smallest element under
         the point wins; with none, the pixel point stays."""
+        if cmd.verb != "point_at":
+            return cmd
+        found = self._smallest_under(cmd.args["x"], cmd.args["y"])
+        if found is None:
+            return cmd
+        n, el = found
         table = self.table
-        if table is None or cmd.verb != "point_at":
-            return cmd
-        x, y = cmd.args["x"], cmd.args["y"]
-        hits = [
-            (el["w"] * el["h"], n, el)
-            for n, el in table.elements.items()
-            if el["x"] <= x < el["x"] + el["w"] and el["y"] <= y < el["y"] + el["h"]
-        ]
-        if not hits:
-            return cmd
-        _, n, el = min(hits, key=lambda h: (h[0], h[1]))
         label = cmd.args.get("label") or element_name(el)[:MAX_LABEL_CHARS]
         line = f"point #{n}" + (f" {quote(cmd.args['label'])}" if cmd.args.get("label") else "")
         return Command(
@@ -2061,8 +2036,8 @@ class Brain:
             self._skip_stopped(cmd, timing, held)
             return
         refocus_error = refocus_error or await self._still_in_front(cmd)
-        changes0 = getattr(self.ring, "changes", None)  # counted, not timed: see _settle
-        seq0 = getattr(self.ring, "seq", None)
+        changes0 = self.ring.changes  # counted, not timed: see _settle
+        seq0 = self.ring.seq
         if cmd.verb in MUTATING:
             self._shots_at_press, self._landing_shots = self._last_shots(), self.ring.latest(MOTION_SHOTS)
         if refocus_error:
@@ -2269,7 +2244,6 @@ class Brain:
             first_press_ms=result.first_press_ms,
             lines=result.lines,
         )
-        self.last_point = result
         self._finish_timing(timing)
 
     def _report(self, cmd: Command, events: list[OSEvent], verdict: Verdict, timing: ActionTiming) -> None:
@@ -3866,7 +3840,7 @@ class Brain:
         return (
             self._last_turn_verb == "say"
             and not self._refused_turn
-            and not getattr(self, "_late_failed", False)
+            and not self._late_failed
             and self.said[-1].rstrip(" \"'”’»").endswith(("?", "？", "؟"))
         )
 
@@ -4083,12 +4057,12 @@ class Brain:
         self._refused_streak = 0
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
-        moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+        moved = changes0 is not None and self.ring.changes > changes0
         # A changed screen does not excuse the same batch when the model said
         # done for it in both turns (a playing video or a sent chat message
         # keeps the screen moving), or when it only draws (a drawing is its
         # own change). One done the verifier refused, then the same click
-        # again without done, is a wizard's Next: progress, as on main.
+        # again without done, is a wizard's Next: progress.
         done = self._done_summary is not None
         drawn_only = all(a.split(" ", 1)[0] in draw.DRAW_VERBS | set(draw.DRAW_ALIASES) for a in acts)
         self._retyped = self._repeats_typing()
@@ -4138,7 +4112,6 @@ class Brain:
                 # always gets its frame asked about: a dialog drawn only in
                 # pixels, a window of another app or a table past its caps
                 # leaves the table as it was.
-                self.replans_skipped += 1
                 self._log("replan_skipped", frame_seq=f.seq, why="same elements, area already changing")
                 continue
             plan = "; ".join(self.confirmed[-6:]) or self.task
@@ -4266,7 +4239,7 @@ class Brain:
         the input does not count, even when it arrived after the input was
         sent; one captured at the input's own time does."""
         c0 = self._changes_at_mutation
-        changes = getattr(self.ring, "changes", 0)
+        changes = self.ring.changes
         if c0 is None or changes <= c0:
             return False
         if client_t is None or self._seq_at_mutation is None:
@@ -4523,7 +4496,7 @@ class Brain:
             # Lines planned in an earlier turn that never ran (a stop, a
             # refusal) leave their focus behind: an id can be reused.
             self._focus_at.clear()
-            changes0 = getattr(self.ring, "changes", None)
+            changes0 = self.ring.changes
             self._model_failed = False
             self._turn_commands = 0
             self._stale_look, self._look_twice = False, turn > 1 and stale < MAX_STALE and self.plans_ahead()
@@ -4602,7 +4575,7 @@ class Brain:
                         f"stopped ({error_text(exc, limit=200)}). Try again, or pick another model."
                     )
                 if self._model_failed:
-                    result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
+                    result.failed_model = str(self.provider.name or "the model")[:80]
                 break
             reread = blip_retried = False
             result.commands += n

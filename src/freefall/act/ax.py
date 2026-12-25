@@ -19,7 +19,6 @@ class AXElement:
     y: float = 0.0
     w: float = 0.0
     h: float = 0.0
-    ref: object = None
 
     def label(self) -> str:
         name = self.title or self.description or self.value
@@ -36,7 +35,7 @@ def _attr(AS, elem, name):
 
 
 def _describe(AS, elem) -> AXElement:
-    out = AXElement(ref=elem)
+    out = AXElement()
     for field, attr in (
         ("role", "AXRole"),
         ("title", "AXTitle"),
@@ -86,16 +85,6 @@ def element_chain(gx: float, gy: float, depth: int = 4) -> list[AXElement]:
             break
         chain.append(d)
     return chain
-
-
-def press(element: AXElement) -> bool:
-    """AXPress the element (live mode only). True on success."""
-    try:
-        import ApplicationServices as AS
-
-        return AS.AXUIElementPerformAction(element.ref, "AXPress") == 0
-    except Exception:
-        return False
 
 
 def is_trusted() -> bool:

@@ -79,14 +79,13 @@ def _matched_apps(family: str, installed_apps: Sequence[str] | None) -> list[str
 def workflow_context_hints(
     *,
     task: str,
-    app: str | None = None,
     platform: str | None = None,
     guide: bool = False,
     installed_apps: Sequence[str] | None = None,
     can_open: bool = True,
 ) -> list[str]:
     """Return up to two fixed, cross-platform hints selected by task intent."""
-    del app, platform  # reserved for compatible callers; workflow wording is cross-platform
+    del platform  # reserved for compatible callers; workflow wording is cross-platform
     if guide:
         return []
 

@@ -58,7 +58,6 @@ class PointResult:
     lines: list[str] = field(default_factory=list)
     setup_ms: float = 0.0  # connect + view + warmup + session
     first_press_ms: float | None = None  # instruction -> first click-like line
-    capture: Rect | None = None
 
     def summary(self) -> str:
         s = f"pointer {self.status}"
@@ -319,7 +318,7 @@ class DexterPointer:
         sid = "ff_" + uuid.uuid4().hex[:20]
         await ws.send(wire.session("session_begin", sid))
         await self._expect(ws, {"session_ready"}, OPEN_TIMEOUT_S)
-        result = PointResult("timeout", capture=capture)
+        result = PointResult("timeout")
         result.setup_ms = (time.perf_counter() - t_start) * 1000
         try:
             await self._play(ws, sid, cfg, instruction, frames, frame, img, lane, dispatch, should_stop, result)

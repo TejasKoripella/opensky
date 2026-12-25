@@ -31,7 +31,6 @@ class UserInputMonitor:
         self.on_user_input = on_user_input
         self.on_kill = on_kill
         self.last_user_input: float | None = None  # time.monotonic
-        self.user_events = 0
         self.error: str | None = None
         self._loop = None
         self._thread: threading.Thread | None = None
@@ -47,7 +46,6 @@ class UserInputMonitor:
                 self.on_kill()
                 return
         self.last_user_input = now
-        self.user_events += 1
         if self.on_user_input:
             # The event's own time, not when its callback runs: the brain
             # judges a confirmation's answer keys by it (Brain._answers_prompt).
