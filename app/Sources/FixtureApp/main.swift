@@ -14,7 +14,6 @@ final class FixtureModel: ObservableObject {
     @Published var result = "No search yet"
     @Published var sendState = "Not sent"
     @Published var confirming = false
-    @Published var searches = 0
     @Published var results: [String] = []
     @Published var opened = "Nothing opened"
     @Published var showMore = false  // the More popover
@@ -22,7 +21,6 @@ final class FixtureModel: ObservableObject {
     @Published var passcode = ""
 
     func search() {
-        searches += 1
         result = query.isEmpty ? "Type something first" : "Results for \(query)"
         results = query.isEmpty ? [] : (1...3).map { "\(query) result \($0)" }
         opened = "Nothing opened"

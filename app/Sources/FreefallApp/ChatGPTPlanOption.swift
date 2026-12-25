@@ -85,13 +85,17 @@ extension AppState {
         }
     }
 
+    static func nvmBins(home: String) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
+            .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
+    }
+
     /// The trusted `codex` on this Mac and the trimmed environment it runs
     /// with (no keys, trusted PATH folders only); nil when it is not installed.
     static func codexLaunch() -> CodexLaunch? {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let nvm = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
-            .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
+        let nvm = AppState.nvmBins(home: home)
         guard let codex = ChatGPTPlan.find(path: env["PATH"], home: home, explicit: env["FREEFALL_CODEX_BIN"],
                                            nvmBins: nvm, isTrusted: { ChatGPTPlan.trustedExecutable($0) }) else { return nil }
         return CodexLaunch(codex: codex, env: ChatGPTPlan.childEnvironment(env, codex: codex, home: home, nvmBins: nvm),
@@ -245,8 +249,7 @@ extension AppState {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let nvm = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
-                .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
+            let nvm = AppState.nvmBins(home: home)
             let found = AgentAccounts.detect(env: env, home: home, nvmBins: nvm)
             DispatchQueue.main.async {
                 guard let self else { return }
