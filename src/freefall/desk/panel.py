@@ -930,6 +930,8 @@ class App:
             self.loop.call_soon_threadsafe(use, cfg)
 
     def poll(self) -> None:
+        # First: an event that fails must not end the loop.
+        self.root.after(POLL_MS, self.poll)
         held = win.talk_keys_held()
         if held != self.keys:
             self.keys = held
@@ -944,7 +946,6 @@ class App:
                     self.panel.handle(kind, data)
         except queue.Empty:
             pass
-        self.root.after(POLL_MS, self.poll)
 
     def quit(self) -> None:
         if self.engine is not None:
