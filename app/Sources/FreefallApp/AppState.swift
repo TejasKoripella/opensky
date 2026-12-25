@@ -1733,7 +1733,39 @@ enum HistoryStore {
     }
     /// The file's bytes: the kept records, each typed value only as its length.
     static func encoded(_ t: [TaskRecord], session: String?) -> Data? {
-        try? JSONEncoder().encode(TaskBook.retainingHistory(t, session: session).map(\.persisted))
+        lock.lock()
+        defer { lock.unlock() }
+        return encoded(t, session: session, reusing: &last)
+    }
+    /// The records of one call and their JSON, in file order.
+    typealias Encoded = [(record: TaskRecord, json: Data)]
+    private static var last: Encoded = []
+    private static let lock = NSLock()
+
+    /// Scrubs and encodes only the records that changed since the call that
+    /// left `last`; records no longer kept leave it.
+    static func encoded(_ t: [TaskRecord], session: String?, reusing last: inout Encoded) -> Data? {
+        // Both lists are in the same order, so each search goes on after the last hit.
+        var old = last[...]
+        var new: Encoded = []
+        last = []
+        var out = Data("[".utf8)
+        for r in TaskBook.retainingHistory(t, session: session) {
+            let json: Data
+            if let i = old.firstIndex(where: { $0.record.isUnchanged(r) }) {
+                json = old[i].json
+                old = old[(i + 1)...]
+            } else {
+                guard let d = try? JSONEncoder().encode(r.persisted) else { return nil }
+                json = d
+            }
+            if !new.isEmpty { out.append(UInt8(ascii: ",")) }
+            out.append(json)
+            new.append((r, json))
+        }
+        out.append(UInt8(ascii: "]"))
+        last = new
+        return out
     }
 }
 
@@ -1752,6 +1784,20 @@ extension TaskRecord {
             r.title = "\(title.split(separator: " ", maxSplits: 1)[0]) \(Self.length(value))"
         }
         return r
+    }
+
+    /// True only when `r` would be saved as the same bytes. `==` alone is not
+    /// enough: it calls two spellings of "é" equal. Notes and steps must be the
+    /// very same storage (any write to a copy makes new storage), which also
+    /// keeps this fast however many steps there are.
+    func isUnchanged(_ r: TaskRecord) -> Bool {
+        func same<T>(_ a: [T], _ b: [T]) -> Bool {
+            a.withUnsafeBufferPointer { x in
+                b.withUnsafeBufferPointer { y in x.count == y.count && (x.isEmpty || x.baseAddress == y.baseAddress) }
+            }
+        }
+        return same(steps, r.steps) && same(notes, r.notes) && self == r
+            && [id, run ?? "", title, state, mode].elementsEqual([r.id, r.run ?? "", r.title, r.state, r.mode]) { $0.utf8.elementsEqual($1.utf8) }
     }
 
     /// A title saved as a length: Replay has nothing to run.
