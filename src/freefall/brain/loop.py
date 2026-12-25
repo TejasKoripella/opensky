@@ -2255,6 +2255,14 @@ class Brain:
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         active_app = self.notes_app()
+        installed_apps = getattr(self, "_cached_installed_apps", None)
+        if installed_apps is None and self.known_apps is not None:
+            try:
+                installed_apps = await asyncio.to_thread(self.known_apps)
+            except Exception:
+                installed_apps = []
+            self._cached_installed_apps = installed_apps
+        can_open = self.cfg.app_client or getattr(self.executor, "opener", None) is not None
         parts = dict(
             task=self.task,
             platform=self.cfg.platform,
@@ -2278,6 +2286,8 @@ class Brain:
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(active_app) if self.app_notes else None,
             names=names,
+            installed_apps=installed_apps,
+            can_open=can_open,
         )
         context = build_context(**parts)
         self._told = len(self.confirmed)

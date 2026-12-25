@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, resolve_platform
@@ -333,6 +334,8 @@ def build_context(
     recent: int = 12,  # how many confirmed commands are told
     platform: str | None = None,
     app: str | None = None,
+    installed_apps: Sequence[str] | None = None,
+    can_open: bool = True,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -391,6 +394,20 @@ def build_context(
     ):
         if h not in existing_hints:
             lines.append(h)
+            existing_hints.add(h)
+    from .workflow_hints import workflow_context_hints
+
+    for h in workflow_context_hints(
+        task=task,
+        app=app,
+        platform=platform,
+        guide=guide,
+        installed_apps=installed_apps,
+        can_open=can_open,
+    ):
+        if h not in existing_hints:
+            lines.append(h)
+            existing_hints.add(h)
     if guide:
         lines.append(
             "Mode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. "
