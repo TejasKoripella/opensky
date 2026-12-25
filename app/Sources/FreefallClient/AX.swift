@@ -245,9 +245,14 @@ struct AXBatch {
             if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
                 var why = AXError.failure
                 AXValueGetValue(v as! AXValue, .axError, &why)
-                if why == .noValue || why == .attributeUnsupported { answer.got.append((name, nil)) }
+                // Every element has a role: "none" is not believed.
+                if (why == .noValue || why == .attributeUnsupported) && name != kAXRoleAttribute { answer.got.append((name, nil)) }
                 continue  // any other error: read it on its own
             }
+            // What decides which elements are walked and which are password
+            // fields counts only in its proper type.
+            if name == kAXChildrenAttribute, CFGetTypeID(v) != CFArrayGetTypeID() { continue }
+            if name == kAXRoleAttribute || name == kAXSubroleAttribute, CFGetTypeID(v) != CFStringGetTypeID() { continue }
             answer.got.append((name, v))
         }
         return answer

@@ -25,6 +25,17 @@ import Testing
         /// Replaces a batch's answer: (nth batch, node, names, the honest answer).
         var fault: ((Int, Int, [String], [CFTypeRef]) -> (AXError, [CFTypeRef]?))?
         var batches = 0
+        /// Elements that never answer, and when the whole app stops answering:
+        /// each read or batch then costs `timeout`.
+        var hung: Set<Int> = [], hangAt = Double.infinity, timeout = 80.0
+        /// Runs before every read, to change the tree during a scan.
+        var onRead: ((Int) -> Void)?
+        func hangs(_ i: Int) -> Bool {
+            onRead?(i)
+            guard clock >= hangAt || hung.contains(i) else { return false }
+            clock += timeout
+            return true
+        }
         /// When `oneByOne` got to each password field: any later deadline finds it.
         var found: [Double] = []
 
@@ -53,15 +64,17 @@ import Testing
         var batch: AXBatch {
             AXBatch(one: { el, name in
                 self.calls += 1
-                self.clock += self.readCost
                 self.reads.append((self.index[el]!, name))
+                if self.hangs(self.index[el]!) { return nil }
+                self.clock += self.readCost
                 return self.attrs[self.index[el]!][name]
             }, many: { el, names in
                 self.calls += 1
                 self.batches += 1
-                self.clock += self.readCost * (1 + self.extra * Double(names.count - 1))
                 let i = self.index[el]!
                 self.reads += names.map { (i, $0) }
+                if self.hangs(i) { return (.cannotComplete, nil) }
+                self.clock += self.readCost * (1 + self.extra * Double(names.count - 1))
                 let honest = names.map { self.attrs[i][$0] ?? AXBatchTests.error(.noValue) }
                 return self.fault?(self.batches, i, names, honest) ?? (.success, honest)
             })
@@ -72,6 +85,7 @@ import Testing
             return b
         }
         func frame(_ el: AXUIElement) -> SecureFieldMask.AXRead<CGRect> {
+            if hangs(index[el]!) { return .failed(.cannotComplete) }
             clock += 2 * readCost
             return batchless(el).map { .value($0) } ?? .absent
         }
@@ -133,11 +147,16 @@ import Testing
         nil,
         { _, _, _, _ in (.notImplemented, nil) },  // the app cannot batch
         { n, _, _, v in n == 9 ? (.cannotComplete, nil) : (.success, v) },  // one timeout
-        { n, _, _, v in (.success, n == 9 ? Array(v.dropLast()) : v) },  // an odd count
+        { n, _, _, v in (.success, n == 9 ? Array(v.dropFirst()) : v) },  // one answer short
         { n, _, _, v in (.success, n == 9 ? nil : v) },
         { n, i, _, v in i % 5 == 2 ? (.invalidUIElement, nil) : (.success, v) },
         { n, i, _, v in (.success, v.enumerated().map { ($0 + i) % 4 == 1 ? error(.cannotComplete) : $1 }) },  // single values fail
         { _, _, _, v in (.success, v.enumerated().map { $0 % 2 == 1 ? kCFNull : $1 }) },
+        { _, _, names, v in (.success, zip(names, v).map { $0 == kAXSubroleAttribute ? error(.noValue) : $1 }) },  // says "no subrole"
+        { _, _, names, v in (.success, zip(names, v).map { $0 == kAXRoleAttribute ? error(.attributeUnsupported) : $1 }) },
+        { _, _, names, v in  // wrong types
+            (.success, zip(names, v).map { [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute].contains($0) ? 5 as CFNumber : $1 })
+        },
     ]
 
     // MARK: the element walk
@@ -247,8 +266,7 @@ import Testing
     }
 
     /// Out of time, the scan has found at least every field the old one had,
-    /// also in long lists and when each extra attribute costs 20% more. At 50%
-    /// more it can be up to two reads behind.
+    /// also in long lists and when each extra attribute costs 20% or 50% more.
     /// It says it is complete only when it saw everything.
     @Test func atEveryDeadlineTheScanHasSeenAtLeastAsMuch() async {
         for seed in 0..<60 {
@@ -257,17 +275,76 @@ import Testing
             // The old scan finds one field more just past each of these, and
             // is complete at the end: no other deadline asks more of the new one.
             let all = Self.oneByOne(app), found = app.found, end = app.clock
-            for (extra, behind) in [(0, 0.0), (0.2, 0), (0.5, 2)] {
+            for extra in [0, 0.2, 0.5] {
                 await Task.yield()
                 app.extra = extra
                 for (k, at) in found.enumerated() {
-                    let new = app.scan(app.batch, deadline: at + behind + 0.01)
+                    let new = app.scan(app.batch, deadline: at + 0.01)
                     #expect(Array(new.rects.prefix(k + 1)) == Array(all.rects.prefix(k + 1)), "seed \(seed), extra \(extra), field \(k)")
                     #expect(new.capped || new.rects == all.rects)
                 }
                 #expect(app.scan(app.batch, deadline: end + 0.01) == all, "seed \(seed), extra \(extra)")
             }
         }
+    }
+
+    /// The same when batches fail, take a timeout to fail or leave values out,
+    /// and when elements, or from some moment the whole app, do not answer.
+    @Test func noFaultOrTimeoutLeavesAFieldUnmaskedThatOneReadAtATimeMasked() async {
+        for seed in 0..<30 {
+            await Task.yield()  // see randomApp
+            let app = Self.randomApp(UInt64(seed))
+            var g = Seeded(x: UInt64(seed) &+ 99)
+            app.extra = 0.5
+            let slow: Fault = { n, _, _, v in
+                guard n % 9 == 4 else { return (.success, v) }
+                app.clock += app.timeout
+                return (.cannotComplete, nil)
+            }
+            for (k, fault) in (Self.faults + [slow]).enumerated() {
+                app.fault = fault
+                app.hung = k % 2 == 1 ? Set((0..<2).map { _ in Int.random(in: 1..<app.handles.count, using: &g) }) : []
+                // Only where no batch fails first: time lost before the app
+                // stops cannot be given back.
+                app.hangAt = k == 0 || k == 8 ? Double(Int.random(in: 20..<500, using: &g)) : .infinity
+                let all = Self.oneByOne(app), found = app.found
+                guard let n = found.indices.randomElement(using: &g) else { continue }
+                for i in [n, found.count - 1] {
+                    let new = app.scan(app.batch, deadline: found[i] + 0.01)
+                    #expect(all.rects.prefix(i + 1).allSatisfy(new.rects.contains), "seed \(seed), fault \(k), field \(i)")
+                }
+            }
+        }
+    }
+
+    @Test func aFieldThatBecomesAPasswordFieldBeforeItsTurnIsMasked() {
+        let app = App()
+        app.add(-1, "AXWindow")
+        var up = 0
+        for _ in 0..<6 { up = app.add(up, "AXGroup") }  // savings, so what follows is read ahead
+        let field = app.add(up, "AXTextField")
+        let last = app.add(up, "AXButton")  // walked first
+        app.onRead = { if $0 == last, app.reads.contains(where: { $0.node == field }) {
+            app.attrs[field][kAXSubroleAttribute] = "AXSecureTextField" as CFString
+        } }
+        #expect(app.scan(app.batch).rects.count == 1)
+    }
+
+    @Test func aLoopInTheTreeEndsAtTheLimit() {
+        let app = App()
+        app.add(-1, "AXWindow")
+        let group = app.add(0, "AXGroup")
+        app.add(group, "AXTextField", subrole: "AXSecureTextField")
+        app.attrs[group][kAXChildrenAttribute] = [app.handles[2], app.handles[0]] as CFArray
+        let want = Self.oneByOne(app, maxNodes: 200)
+        #expect(want.capped)
+        #expect(app.scan(app.batch, maxNodes: 200) == want)
+        // As deep as the limit: no recursion, and the field at the end is found.
+        let deep = App()
+        deep.add(-1, "AXWindow")
+        for i in 0..<1498 { deep.add(i, "AXGroup") }
+        deep.add(1498, "AXTextField", subrole: "AXSecureTextField")
+        #expect(deep.scan(deep.batch) == SecureFieldMask.Scan(rects: [CGRect(x: 10, y: 10, width: 40, height: 20)]))
     }
 
     @Test func aTreeTakesAboutOneCallAnElement() {
