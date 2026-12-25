@@ -119,4 +119,40 @@ struct RecipientsConfigReadTests {
         #expect(state.recipients(includeLive: false) == ["OpenAI"])
         #expect(queriedAccounts == ["OPENAI_API_KEY", "OPENAI_API_KEY"])
     }
+
+    @Test func disclosureAcceptedUsesFreshKeyPresenceEvenWhenNegativeCacheIsWarm() {
+        let (state, _) = makeState(provider: "Local", model: "qwen2.5vl:7b")
+        state.brainReportsDecider = "local"
+        var now = Date(timeIntervalSince1970: 1_000)
+        var openAISaved = false
+        var keychainLookups = 0
+        let cache = KeyPresence(ttl: 5, now: { now }, lookup: { account in
+            keychainLookups += 1
+            return account == "OPENAI_API_KEY" && openAISaved
+        })
+        state.keyIsSaved = { cache.has($0) }
+        state.clearKeyPresence = { cache.clear() }
+
+        // Prime negative cache entry and accept disclosure without OpenAI.
+        #expect(state.recipients(includeLive: false).isEmpty)
+        state.acceptDisclosure()
+        #expect(state.disclosureAccepted)
+        let lookupsAfterAccept = keychainLookups
+
+        // Display path reuses cached false within the 5s TTL.
+        now = now.addingTimeInterval(1)
+        #expect(state.recipients(includeLive: false).isEmpty)
+        #expect(keychainLookups == lookupsAfterAccept)
+
+        // External tool adds OPENAI_API_KEY while negative cache entry is still valid (<5s).
+        openAISaved = true
+        now = now.addingTimeInterval(1)
+        #expect(state.recipients(includeLive: false).isEmpty)
+        #expect(keychainLookups == lookupsAfterAccept)
+
+        // Consent evaluation must bypass stale false and require disclosure for OpenAI.
+        #expect(state.shownRecipients == ["OpenAI"])
+        #expect(!state.disclosureAccepted)
+        #expect(keychainLookups > lookupsAfterAccept)
+    }
 }
