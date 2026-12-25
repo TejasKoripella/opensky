@@ -105,6 +105,26 @@ class ActThenAskTests(unittest.TestCase):
         self.assertEqual(len(result["did"]), 2)
         self.assertTrue(result["asked"])
 
+    def test_action_then_non_question_say_does_not_pause(self) -> None:
+        cases = [
+            ['open "Mail"', 'say "Opening Mail now"'],
+            ["wait 10", 'say "Waiting for the page to load"'],
+            ["inspect 0 0 100 100", 'say "Zooming in"'],
+            ['type "Hello"', 'say "I have written the draft"'],
+        ]
+        for lines in cases:
+            with self.subTest(lines=lines):
+                async def run_step() -> tuple[StepRun, dict]:
+                    brain = _make_brain("")
+                    brain._settle = AsyncMock(return_value=False)
+                    run = StepRun(brain, "Draft an email")
+                    result = await run.step(lines)
+                    return run, result
+
+                run, result = asyncio.run(run_step())
+                self.assertFalse(run.finished.done())
+                self.assertNotIn("asked", result)
+
 
 if __name__ == "__main__":
     unittest.main()

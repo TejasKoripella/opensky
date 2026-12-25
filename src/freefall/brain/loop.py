@@ -3430,6 +3430,7 @@ class Brain:
             self._last_turn_verb == "say"
             and not self._refused_turn
             and not getattr(self, "_late_failed", False)
+            and self.said[-1].rstrip(" \"'”’»").endswith(("?", "？", "؟"))
         )
 
     def _repeats(self, cmd: Command) -> bool:
