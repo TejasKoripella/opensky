@@ -247,16 +247,17 @@ class GeminiTranscription:
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         data = _reply(resp)
-        if retried:
-            self.thinking = None
-            self._thinking_rejected = True
         parts = [
             part.get("text", "")
             for cand in data.get("candidates", [])
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]
-        return "".join(parts).strip()
+        transcript = "".join(parts).strip()
+        if retried:
+            self.thinking = None
+            self._thinking_rejected = True
+        return transcript
 
 
 class LocalURLError(ValueError):

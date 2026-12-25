@@ -151,26 +151,31 @@ class GeminiSTTThinkingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stt.thinking, {"thinkingLevel": "minimal"})
 
     async def test_malformed_200_after_thinking_400_does_not_commit_sticky_fallback(self):
-        seen: list[dict] = []
+        for name, bad_response, exc_type in (
+            ("invalid_json", httpx.Response(200, content=b"not-valid-json"), RuntimeError),
+            ("null_candidates", httpx.Response(200, json={"candidates": None}), TypeError),
+        ):
+            with self.subTest(case=name):
+                seen: list[dict] = []
 
-        def handler(request: httpx.Request) -> httpx.Response:
-            body = json.loads(request.content)
-            seen.append(body)
-            if "thinkingConfig" in body["generationConfig"]:
-                return httpx.Response(400, json={"error": {"message": "Unknown field thinkingConfig"}})
-            return httpx.Response(200, content=b"not-valid-json")
+                def handler(request: httpx.Request, bucket=seen, resp=bad_response) -> httpx.Response:
+                    body = json.loads(request.content)
+                    bucket.append(body)
+                    if "thinkingConfig" in body["generationConfig"]:
+                        return httpx.Response(400, json={"error": {"message": "Unknown field thinkingConfig"}})
+                    return resp
 
-        pooled = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        self.addAsyncCleanup(pooled.aclose)
+                pooled = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+                self.addAsyncCleanup(pooled.aclose)
 
-        stt = GeminiTranscription("gemini-4-flash-custom", "test-key", _BASE_URL)
-        with mock.patch.object(stt_mod, "client", return_value=pooled):
-            with self.assertRaises(RuntimeError):
-                await stt.transcribe(_PCM, 16000)
+                stt = GeminiTranscription("gemini-4-flash-custom", "test-key", _BASE_URL)
+                with mock.patch.object(stt_mod, "client", return_value=pooled):
+                    with self.assertRaises(exc_type):
+                        await stt.transcribe(_PCM, 16000)
 
-        self.assertEqual(len(seen), 2)
-        self.assertEqual(stt.thinking, {"thinkingLevel": "low"})
-        self.assertFalse(stt._thinking_rejected)
+                self.assertEqual(len(seen), 2)
+                self.assertEqual(stt.thinking, {"thinkingLevel": "low"})
+                self.assertFalse(stt._thinking_rejected)
 
     async def test_model_without_default_thinking_omits_thinking_config_with_headroom(self):
         seen: list[dict] = []
