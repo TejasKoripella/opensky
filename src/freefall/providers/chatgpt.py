@@ -1240,11 +1240,8 @@ class ChatGPTProvider:
         self.timing = StreamTiming()
         client = await self._client()
         instructions, items = build_input(messages, images)
-        started = await client.request("thread/start", self._thread_params(instructions))
-        thread_id = str(((started or {}).get("thread") or {}).get("id") or "")
-        if not thread_id:
-            raise ProviderError("Codex thread/start returned no thread id")
-        queue = client.subscribe(thread_id)
+        thread = await self._open_thread(client, instructions)
+        thread_id, queue = thread.id, thread.queue
         turn_id = ""
         finished = False
         sent_lines = 0

@@ -29,12 +29,10 @@ DEMO_SCRIPT = _demo_script()
 SCRIPTS = {"demo": DEMO_SCRIPT}
 
 
-def unreliable(text: str, chunk: int, seed: int, restart_after: int | None = None) -> list[Delta]:
+def unreliable(text: str, chunk: int, seed: int) -> list[Delta]:
     """`text` cut into `Delta` chunks the way a bad transport hands them over:
     about one chunk in four delivered twice, neighbours swapped, a late copy
-    of an early chunk, and with `restart_after` the reply started over from
-    the top (attempt 1) after that many chunks, like a reconnect or a retried
-    turn. Seeded, so a test sees the same order every run."""
+    of an early chunk. Seeded, so a test sees the same order every run."""
     import random
 
     rng = random.Random(seed)
@@ -50,9 +48,6 @@ def unreliable(text: str, chunk: int, seed: int, restart_after: int | None = Non
     if len(parts) > 2:
         early = parts[rng.randrange(len(parts) // 2)]
         out.insert(len(out) - 1, Delta(str(early), early.offset, early.attempt))
-    if restart_after is not None:
-        again = [Delta(str(p), p.offset, 1) for p in parts]
-        out = out[:restart_after] + again
     return out
 
 
@@ -68,12 +63,10 @@ class FakeProvider:
         delay_s: float = 0.0,
         first_token_s: float = 0.0,
         unreliable_seed: int | None = None,
-        restart_after: int | None = None,
     ):
         # unreliable_seed: deliver the reply through `unreliable()` (repeated,
-        # reordered and late chunks; with restart_after, started over too).
+        # reordered and late chunks).
         self.unreliable_seed = unreliable_seed
-        self.restart_after = restart_after
         self.model = model or "scripted"
         self.name = f"fake:{self.model}"
         self.scripts = [script] if isinstance(script, str) else list(script or [DEFAULT_SCRIPT])
@@ -105,7 +98,7 @@ class FakeProvider:
         self.timing.mark_headers()
         if self.unreliable_seed is not None:
             seed = self.unreliable_seed + len(self.calls) - 1
-            pieces: list[str] = list(unreliable(text, self.chunk, seed, self.restart_after))
+            pieces: list[str] = list(unreliable(text, self.chunk, seed))
         else:
             pieces = [text[i : i + self.chunk] for i in range(0, len(text), self.chunk)]
         for piece in pieces:
