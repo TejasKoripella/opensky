@@ -231,10 +231,15 @@ class PlanMemory:
         if safe is not None and safe.startswith("open") and "?" in safe:
             safe = None
         # Another start is remembered as such: the next ones have to agree again.
-        self.starts[key] = [*self.starts.get(key, []), safe or ""][-STARTS_AGREE:]
-        if len(self.starts) > MAX_STARTS:
-            self.starts.pop(next(iter(self.starts)))
-        self._write(STARTS_NAME, self.starts)
+        starts = self.starts
+        prev = starts.get(key)
+        updated = [*(prev or ()), safe or ""][-STARTS_AGREE:]
+        if key in starts and updated == prev:
+            return
+        starts[key] = updated
+        if len(starts) > MAX_STARTS:
+            starts.pop(next(iter(starts)))
+        self._write(STARTS_NAME, starts)
 
     @property
     def starts(self) -> dict[str, list[str]]:

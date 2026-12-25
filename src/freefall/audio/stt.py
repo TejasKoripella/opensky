@@ -32,6 +32,7 @@ import httpx
 
 from ..config import Config, split_spec
 from ..providers._http import _safe_error_text, client
+from ..providers.gemini import default_thinking, output_budget
 from .local_speech import LocalSpeechError, LocalTranscription, is_local, use_device
 
 LOCAL_VENDOR = "whisper-local"
@@ -170,8 +171,14 @@ class OpenAITranscription:
         return (_reply(resp).get("text") or "").strip()
 
 
+def _is_thinking_error(body: bytes) -> bool:
+    text = body.decode("utf-8", errors="replace").lower()
+    return any(tok in text for tok in ("thinkingconfig", "thinkinglevel", "thinkingbudget", "thinking"))
+
+
 class GeminiTranscription:
     _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
+    _MAX_OUTPUT_TOKENS = 256
 
     def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
@@ -179,6 +186,10 @@ class GeminiTranscription:
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        # Flash models think by default unless thinkingConfig is set, which adds
+        # latency, bills thinking tokens as output, and can exhaust maxOutputTokens.
+        self.thinking = default_thinking(self.model)
+        self._thinking_rejected = False
         self.last_ms = 0.0
 
     @property
@@ -190,6 +201,17 @@ class GeminiTranscription:
     @property
     def key_missing(self) -> bool:
         return not self._key
+
+    def _generation_config(self) -> dict:
+        if self._thinking_rejected:
+            return {"temperature": 0.0, "maxOutputTokens": self._MAX_OUTPUT_TOKENS}
+        gen: dict = {
+            "temperature": 0.0,
+            "maxOutputTokens": output_budget(self._MAX_OUTPUT_TOKENS, self.thinking),
+        }
+        if self.thinking:
+            gen["thinkingConfig"] = dict(self.thinking)
+        return gen
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         if self.key_missing:
@@ -205,25 +227,37 @@ class GeminiTranscription:
                     ],
                 }
             ],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+            "generationConfig": self._generation_config(),
         }
+        url = f"{self.base_url}/models/{self.model}:generateContent"
+        headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
+        timeout = httpx.Timeout(30.0)
         t0 = time.perf_counter()
-        resp = await client(self.base_url).post(
-            f"{self.base_url}/models/{self.model}:generateContent",
-            headers={"x-goog-api-key": self._key, "content-type": "application/json"},
-            json=payload,
-            timeout=httpx.Timeout(30.0),
-        )
+        resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
+        retried = False
+        if (
+            resp.status_code == 400
+            and _is_thinking_error(resp.content)
+            and payload["generationConfig"].pop("thinkingConfig", None) is not None
+        ):
+            payload["generationConfig"]["maxOutputTokens"] = self._MAX_OUTPUT_TOKENS
+            retried = True
+            resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
+        data = _reply(resp)
         parts = [
             part.get("text", "")
-            for cand in _reply(resp).get("candidates", [])
+            for cand in data.get("candidates", [])
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]
-        return "".join(parts).strip()
+        transcript = "".join(parts).strip()
+        if retried:
+            self.thinking = None
+            self._thinking_rejected = True
+        return transcript
 
 
 class LocalURLError(ValueError):
@@ -281,9 +315,22 @@ class LocalWhisper(OpenAITranscription):
         self.last_request = data
         wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
         url = f"{self.base_url}/audio/transcriptions"
+        timeout = httpx.Timeout(self.timeout_s, connect=2.0)
         try:
-            async with self._client() as c:
-                resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
+            if type(self)._client is LocalWhisper._client and "_client" not in self.__dict__:
+                # Reuse a per-loop pooled loopback client (trust_env=False,
+                # follow_redirects=False) instead of building a fresh AsyncClient
+                # and TCP connection on every partial and final transcription.
+                resp = await client(self.base_url).post(
+                    url,
+                    data=data,
+                    files={"file": ("audio.wav", wav, "audio/wav")},
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+            else:
+                async with self._client() as c:
+                    resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
         except httpx.TransportError as exc:
             # The message is the whole hint the app's 40-character overlay
             # shows; brain.log gets the detail. Only the loopback host and

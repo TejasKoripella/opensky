@@ -7,6 +7,8 @@ import io
 from PIL import Image, ImageChops, ImageStat
 
 THUMB = (96, 60)
+_BEYOND_LUT = [0] * 12 + [255] * 244
+_INSIDE_LUT = [0] * 40 + [255] * 216
 
 
 def fit_size(width: int, height: int, max_edge: int) -> tuple[int, int]:
@@ -59,6 +61,14 @@ def _small(jpeg: bytes) -> Image.Image:
     return im.convert("L")
 
 
+def _gray_crop(jpeg: bytes, box: tuple[int, int, int, int]) -> Image.Image:
+    """Decode only the luminance plane of `jpeg` before cropping."""
+    with Image.open(io.BytesIO(jpeg)) as im:
+        im.draft("L", im.size)
+        gray = im if im.mode == "L" else im.convert("L")
+        return gray.crop(box)
+
+
 def changed_beyond(before: bytes, now: bytes, box: tuple[int, int, int, int] | None = None, least: float = 0.002) -> bool:
     """Whether two screenshots of one size differ in more than `least` of
     their area, not counting what lies in `box` (x, y, w, h): a button that
@@ -66,7 +76,7 @@ def changed_beyond(before: bytes, now: bytes, box: tuple[int, int, int, int] | N
     a, b = _small(before), _small(now)
     if a.size != b.size:
         return True
-    diff = ImageChops.difference(a, b).point([0] * 12 + [255] * 244)
+    diff = ImageChops.difference(a, b).point(_BEYOND_LUT)
     if box is not None:
         x, y, w, h = (v / 8 for v in box)
         diff.paste(0, (max(0, int(x) - 2), max(0, int(y) - 2), min(diff.width, int(x + w) + 3), min(diff.height, int(y + h) + 3)))
@@ -78,10 +88,11 @@ def changed_inside(before: bytes, now: bytes, box: tuple[int, int, int, int]) ->
     or the ring around a field that has the keyboard is not."""
     x, y, w, h = box
     x, y, w, h = x + 3, y + 3, max(1, w - 6), max(1, h - 6)
-    a, b = (Image.open(io.BytesIO(j)).convert("L").crop((x, y, x + w, y + h)) for j in (before, now))
+    crop_box = (x, y, x + w, y + h)
+    a, b = _gray_crop(before, crop_box), _gray_crop(now, crop_box)
     if a.size != b.size:
         return True
-    diff = ImageChops.difference(a, b).point([0] * 40 + [255] * 216)
+    diff = ImageChops.difference(a, b).point(_INSIDE_LUT)
     spot = diff.getbbox()
     return spot is not None and spot[2] - spot[0] >= 5 and diff.histogram()[255] >= 12
 
@@ -105,8 +116,16 @@ class ChangeGate:
         if self._seen is None or self._seen[0] is not img:
             self._seen = (img, thumbnail(img))
         th = self._seen[1]
-        score = diff_score(self.last_thumb, th)
-        changed = score >= self.threshold or (self.peak is not None and peak_score(self.last_thumb, th) >= self.peak)
+        if th is self.last_thumb:
+            score = 0.0
+            changed = score >= self.threshold or (self.peak is not None and 0.0 >= self.peak)
+        elif self.last_thumb is None:
+            score = 255.0
+            changed = score >= self.threshold or (self.peak is not None and 255.0 >= self.peak)
+        else:
+            diff = ImageChops.difference(self.last_thumb, th)
+            score = float(ImageStat.Stat(diff).mean[0])
+            changed = score >= self.threshold or (self.peak is not None and float(diff.getextrema()[1]) >= self.peak)
         heartbeat = self.last_kept_t is None or (t - self.last_kept_t) >= self.heartbeat_s
         keep = changed or heartbeat
         if keep:

@@ -44,13 +44,22 @@ public enum PasswordManagers {
     public static func rects(_ windows: [[String: Any]], me: pid_t = ProcessInfo.processInfo.processIdentifier,
                              bundleOf: (pid_t) -> String?) -> [CGRect] {
         var out: [CGRect] = [], above: [CGRect] = []
+        var bundles: [pid_t: String?] = [:]
         for w in windows {
             guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber).map({ pid_t($0.int32Value) }),
                   (w[kCGWindowIsOnscreen as String] as? Bool) ?? true,
                   let b = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: b as CFDictionary), r.width > 0, r.height > 0
             else { continue }
-            if matches(bundleID: bundleOf(pid), appName: w[kCGWindowOwnerName as String] as? String,
+            let bundleID: String?
+            if let cached = bundles[pid] {
+                bundleID = cached
+            } else {
+                let resolved = bundleOf(pid)
+                bundles.updateValue(resolved, forKey: pid)
+                bundleID = resolved
+            }
+            if matches(bundleID: bundleID, appName: w[kCGWindowOwnerName as String] as? String,
                        title: w[kCGWindowName as String] as? String) {
                 out += visibleParts(r, above: above)
             }

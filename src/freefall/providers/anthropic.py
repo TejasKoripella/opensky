@@ -8,6 +8,9 @@ from ._http import sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 API_VERSION = "2023-06-01"
+# Anthropic prompt caching requires at least 1,024 tokens on Sonnet/Opus (~3,500+ chars).
+# Planner system prompts are ~4,600–7,000+ chars; shorter Guide prompts (<3,200 chars) stay uncached.
+CACHE_MIN_CHARS = 3500
 
 
 def build_payload(model: str, messages: list[Message], images: Sequence[Frame], max_tokens: int) -> dict:
@@ -27,7 +30,10 @@ def build_payload(model: str, messages: list[Message], images: Sequence[Frame], 
         convo[-1]["content"] = blocks + convo[-1]["content"]
     payload = {"model": model, "max_tokens": max_tokens, "messages": convo, "stream": True}
     if system:
-        payload["system"] = system
+        if len(system) >= CACHE_MIN_CHARS:
+            payload["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        else:
+            payload["system"] = system
     return payload
 
 
@@ -77,8 +83,13 @@ class AnthropicProvider:
                     self.timing.mark_token()
                     yield text
             elif kind == "message_start":
-                usage = ev.get("message", {}).get("usage", {})
-                self.timing.input_tokens = usage.get("input_tokens")
+                usage = (ev.get("message") or {}).get("usage") or {}
+                parts = [
+                    usage.get(k)
+                    for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+                    if usage.get(k) is not None
+                ]
+                self.timing.input_tokens = sum(parts) if parts else None
             elif kind == "message_delta":
                 self.timing.output_tokens = ev.get("usage", {}).get("output_tokens")
                 if (ev.get("delta") or {}).get("stop_reason") == "max_tokens":

@@ -413,6 +413,10 @@ final class AppState: ObservableObject {
     @Published var chatgptSignIn: ChatGPTPlan.SignIn = .unchecked
     /// Onboarding's "Signed in on this Mac": each agent CLI's own status check (category only).
     @Published var agentAccounts: [AgentCLI: AgentAccount] = [:]
+    /// Pulled Ollama models discovered on this Mac (for Local model switching).
+    @Published var ollamaModels: [String] = []
+    /// Active pane in the Settings window (allows deep-linking to Models, Shortcuts, etc.).
+    @Published var settingsPane: SettingsView.Pane = .general
     /// The onboarding page a first run left off on (`OnboardingStep.key`), so a
     /// relaunch (macOS asks to quit and reopen after Screen Recording) resumes there.
     var onboardingResumeStep: String? {
@@ -668,15 +672,51 @@ final class AppState: ObservableObject {
 
     // MARK: - What leaves the Mac
 
+    /// Reads `~/.config/freefall/config.toml`; replaced in tests to count or
+    /// stub disk reads without touching the real home directory.
+    var loadBrainConfigText: () -> String? = {
+        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
+        return try? String(contentsOf: config, encoding: .utf8)
+    }
+
+    /// Environment used to resolve brain overrides; replaced in tests.
+    var processEnvironment: () -> [String: String] = { ProcessInfo.processInfo.environment }
+
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
-                              openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal && !includeLive, decider: deciderSpec,
-                              brainSpecs: brainReportsSpecs,
-                              baseURL: { self.brainBaseURL(vendor: $0) })
+        let env = processEnvironment()
+        var loadedConfig = false
+        var cachedConfig: String? = nil
+        func configText() -> String? {
+            if !loadedConfig {
+                loadedConfig = true
+                cachedConfig = brainConfigText
+            }
+            return cachedConfig
+        }
+        func resolveBaseURL(vendor: String) -> String? {
+            let envName = "FREEFALL_\(vendor.uppercased().replacingOccurrences(of: "-", with: "_"))_BASE_URL"
+            if let v = env[envName], !v.isEmpty { return v }
+            return Disclosure.baseURL(vendor: vendor, env: env, configText: configText())
+        }
+        let localURL: String? = BrainLaunch.provider(named: provider).vendor == "ollama"
+            ? resolveBaseURL(vendor: "ollama")
+            : nil
+        let decider: String?
+        if let reported = brainReportsDecider {
+            decider = reported
+        } else if let v = env["FREEFALL_DECIDER"], !v.isEmpty {
+            decider = v
+        } else {
+            decider = Disclosure.deciderSpec(env: env, configText: configText())
+        }
+        return Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
+                                     openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localURL,
+                                     voiceLocal: voiceStaysLocal && !includeLive, decider: decider,
+                                     brainSpecs: brainReportsSpecs,
+                                     baseURL: { resolveBaseURL(vendor: $0) })
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -690,19 +730,21 @@ final class AppState: ObservableObject {
     /// brain the app starts will read (environment, then its config file).
     var deciderSpec: String? {
         if let reported = brainReportsDecider { return reported }
-        return Disclosure.deciderSpec(env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        let env = processEnvironment()
+        if let v = env["FREEFALL_DECIDER"], !v.isEmpty { return v }
+        return Disclosure.deciderSpec(env: env, configText: brainConfigText)
     }
 
-    var brainConfigText: String? {
-        let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
-        return try? String(contentsOf: config, encoding: .utf8)
-    }
+    var brainConfigText: String? { loadBrainConfigText() }
 
     /// A vendor's custom base URL as the brain will read it (environment, then
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        let env = processEnvironment()
+        let envName = "FREEFALL_\(vendor.uppercased().replacingOccurrences(of: "-", with: "_"))_BASE_URL"
+        if let v = env[envName], !v.isEmpty { return v }
+        return Disclosure.baseURL(vendor: vendor, env: env, configText: brainConfigText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.

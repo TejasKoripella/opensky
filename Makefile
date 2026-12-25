@@ -71,8 +71,7 @@ dmg-check:
 
 test: test-python test-swift
 
-test-python: $(PY)
-	$(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]' 2>/dev/null || uv pip install --quiet --python $(PY) -e '.[dev]'
+test-python: venv
 	$(PY) -m pytest -p no:cacheprovider
 
 test-swift:
@@ -100,9 +99,16 @@ WINDOWS_TARGET := x86_64-pc-windows-msvc
 RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo /opt/homebrew/opt/rustup/bin/rustup)
 LINUX_TARGET := x86_64-unknown-linux-gnu
 
-venv:
+# The stamp lives in .venv, so a new .venv installs again; so does any change
+# to pyproject.toml. Otherwise the install only repeats what is there.
+VENV_STAMP := .venv/.dev-installed
+
+venv: $(VENV_STAMP)
+
+$(VENV_STAMP): pyproject.toml
 	@if [ ! -x $(PY) ]; then if command -v uv >/dev/null 2>&1; then uv venv --quiet --python ">=3.11" .venv; else python3 -m venv .venv; fi; fi
 	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]'; fi
+	@touch $@
 
 test-all: test-brain test-macos test-clients
 

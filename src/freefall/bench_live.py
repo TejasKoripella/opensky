@@ -391,7 +391,7 @@ class Bench:
             if mode == "live":
                 summ = agent.summary()
                 r.frames_to_model = agent.metrics.frames_sent
-                r.model_calls = len(agent.metrics.tool_calls)
+                r.model_calls = summ["tool_calls"]
                 g = agent.resolver.grounder
                 r.grounder_calls = g.calls if g else 0
                 r.cost_usd = summ["cost_usd"]
