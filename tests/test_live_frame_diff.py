@@ -157,6 +157,41 @@ class LiveFrameDiffTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("crop", b.frames[1][0].meta)
         self.assertEqual(a.metrics.crops_sent, 1)
 
+    async def test_hold_starting_during_async_crop_skips_frame(self):
+        s = FakeSession()
+        b = FakeBackend(prefers_crops=True)
+        a = LiveAgent(s, b, SimpleNamespace(stats={}), None, idle_gap_s=0.0)
+        s.live = a
+        held: list[str] = []
+        s.frame_hold = lambda f: held[0] if held else None
+
+        orig_crop = a._crop_frame
+
+        def crop_then_hold(f, box):
+            out = orig_crop(f, box)
+            held.append("password_field")
+            return out
+
+        a._crop_frame = crop_then_hold
+        await a.start()
+        self.addAsyncCleanup(a.close)
+
+        base = Image.new("RGB", (1280, 720), (20, 20, 20))
+        small = base.copy()
+        ImageDraw.Draw(small).rectangle((100, 100, 200, 200), fill=(255, 255, 255))
+
+        s.ring.push(_frame(base, 1.0))
+        async with asyncio.timeout(2.0):
+            while len(b.frames) < 1:
+                await asyncio.sleep(0.005)
+
+        s.ring.push(_frame(small, 2.0))
+        async with asyncio.timeout(2.0):
+            while a.metrics.frames_skipped < 1:
+                await asyncio.sleep(0.005)
+        self.assertEqual(len(b.frames), 1)
+        self.assertEqual(a.metrics.crops_sent, 0)
+
     def test_voiced_matches_fallback(self):
         silence = bytes(4800)
         loud = struct.pack("<2400h", *[int(12000 * math.sin(i * 0.1)) for i in range(2400)])

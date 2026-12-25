@@ -592,6 +592,9 @@ class LiveAgent:
                     send, note = self._crop(f, state, box)
                 else:
                     send, note = await asyncio.to_thread(self._crop_frame, f, box)
+                    if self.frame_held(f):  # a hold can start while cropping off-thread
+                        self.metrics.frames_skipped += 1
+                        continue
                 self.metrics.crops_sent += 1
             if await self.backend.send_frame(send, note):
                 self.metrics.frames_sent += 1
