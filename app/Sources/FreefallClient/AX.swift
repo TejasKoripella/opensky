@@ -214,10 +214,10 @@ struct AXBatch {
         let element: AXUIElement
         let one: (AXUIElement, String) -> CFTypeRef?
         /// What the batch settled: a value, or nil for an attribute the element does not have.
-        var got: [String: CFTypeRef?] = [:]
+        var got: [(name: String, value: CFTypeRef?)] = []
 
         func attr(_ name: String) -> CFTypeRef? {
-            if let known = got[name] { return known }
+            for g in got where g.name == name { return g.value }
             return one(element, name)
         }
         func string(_ name: String) -> String? { attr(name).flatMap(AXNode.text) }
@@ -245,10 +245,10 @@ struct AXBatch {
             if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
                 var why = AXError.failure
                 AXValueGetValue(v as! AXValue, .axError, &why)
-                if why == .noValue || why == .attributeUnsupported { answer.got[name] = .some(nil) }
+                if why == .noValue || why == .attributeUnsupported { answer.got.append((name, nil)) }
                 continue  // any other error: read it on its own
             }
-            answer.got[name] = v
+            answer.got.append((name, v))
         }
         return answer
     }
