@@ -481,7 +481,13 @@ def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
 
 def _coerce(current: Any, raw: str, env: str = "") -> Any:
     if isinstance(current, bool):
-        return raw.lower() in {"1", "true", "yes", "on"}
+        word = raw.strip().lower()
+        if word in {"1", "true", "yes", "on"}:
+            return True
+        if word in {"0", "false", "no", "off"}:
+            return False
+        # A typo must not read as "off": that would turn a safety setting off.
+        raise ConfigError(f"{env or 'value'} must be true or false, got {raw!r}")
     if isinstance(current, int):
         try:
             return int(raw)
