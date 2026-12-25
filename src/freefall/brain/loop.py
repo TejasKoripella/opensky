@@ -39,6 +39,7 @@ from ..commands import (
     Rejected,
     command_element,
     coordinate_space,
+    element_dialog,
     element_name,
     element_names,
     element_describe,
@@ -60,12 +61,14 @@ from ..safety.gate import (
     SECURE_FIELD,
     SafetyGate,
     Verdict,
+    _selects_all,
     always_ask_target,
     has_line_break,
     leaves_field_at,
     plain_line,
     presses_focus,
     risky,
+    secure_field,
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
@@ -221,7 +224,57 @@ TEXT_ROLES = {
     "field",
     "combobox",
     "password",
+    "password text",
 }
+# Attributes that client focus reports (`AXSearch.focus`) read directly on the
+# element. When an element has none of these (for example an `id`-only web
+# input), `AXSearch.focus` falls back to a named ancestor that the element
+# table omits, so name comparison is "cannot tell", not "moved".
+_OWN_NAME_KEYS = ("title", "label", "placeholder", "help")
+
+
+def _same_focus(reported: dict, expected: dict) -> bool:
+    """Whether a client focus report still names the clicked field `expected`.
+    False only on a clear sign that focus moved: a non-text role (e.g. a dialog
+    button), a password field when the clicked field was not one, a newly opened
+    dialog around focus that was not there at the click, a different bounding
+    box, or a different explicit own name."""
+    if reported.get("role") not in TEXT_ROLES:
+        return False
+    if secure_field(reported) and not secure_field(expected):
+        return False
+    if element_dialog(reported) and not element_dialog(expected) and expected.get("layer") not in ("dialog", "sheet"):
+        return False
+    if all(isinstance(reported.get(k), (int, float)) for k in ("x", "y", "w", "h")) and all(
+        isinstance(expected.get(k), (int, float)) for k in ("x", "y", "w", "h")
+    ):
+        cx, cy = reported["x"] + reported["w"] / 2, reported["y"] + reported["h"] / 2
+        if not (
+            expected["x"] <= cx < expected["x"] + expected["w"] and expected["y"] <= cy < expected["y"] + expected["h"]
+        ):
+            return False
+    rname = element_name(reported)
+    own = [v.strip().casefold() for k in _OWN_NAME_KEYS if isinstance(v := expected.get(k), str) and v.strip()]
+    if rname and own:
+        rn = rname.casefold()
+        if not any(rn == n or (len(rn) >= 40 and n.startswith(rn)) for n in own):
+            return False
+    return True
+
+
+def _table_focus_lost(now: ElementTable, el: dict) -> bool:
+    """Whether a newer element table shows a dialog opened over `el`, or `el`
+    disappeared or turned into a password field."""
+    els = list(now.elements.values())
+    if el.get("layer") not in ("dialog", "sheet") and any(e.get("layer") in ("dialog", "sheet") for e in els):
+        return True
+    cx, cy = el["x"] + el["w"] / 2, el["y"] + el["h"] / 2
+    same = [e for e in els if e["x"] <= cx < e["x"] + e["w"] and e["y"] <= cy < e["y"] + e["h"]]
+    if not secure_field(el) and any(secure_field(e) for e in same):
+        return True
+    return not any(_same_focus(e, el) for e in same)
+
+
 # A client refused a line with `secure_field`: the focus is a password field,
 # or the client could not read it (it fails closed).
 SECURE_FOCUS_REASON = "always asks: credentials: the focused field is a password field, or could not be read"
@@ -841,6 +894,9 @@ class Brain:
         # held mouse button went down.
         self._pointer_at: tuple[int, int] | None = None
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
+        self._fill_clicked: tuple[Command, dict] | None = (
+            None  # (fill cmd, field) just clicked; only its select-all keeps _focus
+        )
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
         # Bundle id of the app in front when the turn began, until a planned
@@ -1122,6 +1178,7 @@ class Brain:
         planned at stream time as if it would: drop the focus it planned."""
         if moves_focus(cmd):
             self._focus = None
+        self._fill_clicked = None
 
     def _refuse(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None) -> None:
         self._not_run(cmd)
@@ -1310,6 +1367,11 @@ class Brain:
         (client.state `ax_focus`), as an element dict; None here."""
         return None
 
+    def _observed_focus(self) -> dict | None:
+        """The latest focus report after a `fill`'s click, used only to detect
+        that focus moved elsewhere (never to allow an action)."""
+        return self.client_focus()
+
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
         reports from the client no longer count."""
@@ -1348,6 +1410,18 @@ class Brain:
         this one may have sent keys elsewhere (`keeps_app`); then None for the
         rest of the turn."""
         v, a = cmd.verb, cmd.args
+        just_clicked = self._fill_clicked
+        self._fill_clicked = None
+        jumped_to: dict | None = None
+        fill_el = a.get("filled") if v == "type" or (v == "press" and _selects_all(cmd)) else None
+        if fill_el is not None:
+            if (obs := self._observed_focus()) is not None and not _same_focus(obs, fill_el):
+                self._focus = None
+                just_clicked = None
+                jumped_to = obs
+                a.pop("filled", None)
+            elif self._focus is not fill_el:
+                a.pop("filled", None)
         held = frozenset(self._planned_held)
         app, focus_before = self._plan_app, self._focus
         screen = list(self.table.elements.values()) if self.table is not None else []
@@ -1371,11 +1445,19 @@ class Brain:
             out.append(self._hit(*self._pointer_at))
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
+            if (
+                jumped_to is not None
+                and jumped_to not in out
+                and (always_ask_target(jumped_to, screen, weak=True) or self.gate.floor(cmd, "", [jumped_to]))
+            ):
+                out.append(jumped_to)
         elif v == "type":
             # One word typed into a password, sign-in, signature or card
             # field always asks (SafetyGate.always_ask), so that field is
             # the target even without a space to press anything.
             out += [f for f in self._focused() if always_ask_target(f, screen, weak=True)]
+            if jumped_to is not None and jumped_to not in out and always_ask_target(jumped_to, screen, weak=True):
+                out.append(jumped_to)
         targets = [e for e in out if e]
         blind = ""
         if self.reads_tables():
@@ -1399,7 +1481,21 @@ class Brain:
             self._planned_held.clear()
         elif v == "release":
             self._planned_held.discard(a["key"])
-        if moves_focus(cmd):
+        select_keys = {"cmd", "a"} if resolve_platform(self.cfg.platform) == "macos" else {"control", "a"}
+        own_select = (
+            v == "press"
+            and just_clicked is not None
+            and not self.gate.held_keys(held)
+            and a.get("fill_cmd") is just_clicked[0]
+            and a.get("filled") is just_clicked[1]
+            and self._focus is just_clicked[1]
+            and set(a["keys"]) == select_keys
+        )
+        if own_select:
+            # The select-all this loop wrote itself, directly after its own
+            # click on that same field within this fill: keep _focus.
+            pass
+        elif moves_focus(cmd):
             self._client_stale = True
             if v in ("el_type", "type") and leaves_field_at(a["text"]) >= 0:
                 # A typed Tab, backtab or Escape (any control character but a
@@ -1422,6 +1518,13 @@ class Brain:
                 self._focus = el if el and el.get("role") in TEXT_ROLES and not searched else None
             else:
                 self._focus = None
+        if (
+            v in ("click", "el_press")
+            and (fill_cmd := a.get("fill_cmd")) is not None
+            and self._focus is not None
+            and self._focus is (a.get("element") if v == "el_press" else a.get("filled"))
+        ):
+            self._fill_clicked = (fill_cmd, self._focus)
         if v in ("click", "double"):
             hit = targets[0] if targets else None
         elif v in ("move", "scroll") and "x" in a:
@@ -2291,6 +2394,7 @@ class Brain:
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
+        self._fill_clicked = None
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
         table = self.table
@@ -3401,6 +3505,7 @@ class Brain:
         if holds == "elsewhere":
             return "unfocused"
         if holds == "same" and not cmd.args["text"].endswith("\n"):
+            self._fill_clicked = None
             todo.clear()  # it says so already
         elif holds not in ("empty", "lines") and el.get("role") not in LONG_TEXT_ROLES:
             todo.clear()
@@ -3418,7 +3523,7 @@ class Brain:
         """Put the text in the field in place of what it holds."""
         keys = "cmd+a" if resolve_platform(self.cfg.platform) == "macos" else "ctrl+a"
         select = parse_line(f"press {keys}")
-        select.index, select.args["filled"] = cmd.index, el
+        select.index, select.args["filled"], select.args["fill_cmd"] = cmd.index, el, cmd
         text = cmd.args["text"]
         typed = Command("type", {"text": text, "filled": el}, f"type {quote(text)}", cmd.index)
         return [typed] if el.get("role") in LONG_TEXT_ROLES else [select, typed]
@@ -3428,7 +3533,17 @@ class Brain:
         keyboard, else what the field holds compared with `text`: "empty",
         "same", "lines" (a longer text), "other", or "unknown" for a session
         that cannot tell."""
+        if (obs := self._observed_focus()) is not None and not _same_focus(obs, el):
+            return "elsewhere"
         return "unknown"
+
+    async def _focus_lost(self, el: dict, table: ElementTable, *, step: int = 1) -> bool:
+        """Whether anything shows keyboard focus left `el` during a `fill`."""
+        if (obs := self._observed_focus()) is not None and not _same_focus(obs, el):
+            return True
+        if self.elements is not None and (now := self.elements.latest) is not None and now is not table:
+            return _table_focus_lost(now, el)
+        return False
 
     async def text_lost(self, el: dict, text: str) -> str | None:
         """After typing: "" when the field holds the text, "empty" or "other"
@@ -3513,6 +3628,10 @@ class Brain:
             todo, i = deque(self._as_commands(cmd, table, m)), -1
             while todo:
                 line, i = todo.popleft(), i + 1
+                if cmd.verb == "fill" and i > 0 and await self._focus_lost(m.el, table, step=i):
+                    self._focus = self._fill_clicked = None
+                    self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "unfocused")
+                    return False
                 if line.verb == "type" and self._silent_field:
                     before_typing = await self._picture_now()
                 if i:
@@ -3536,6 +3655,8 @@ class Brain:
                 if line.verb == "click":
                     why = await self._make_ready(cmd, m.el, todo)
                     if why:
+                        if why == "unfocused":
+                            self._focus = self._fill_clicked = None
                         self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), why)
                         return False
                 elif line.verb == "type" and (how := await self._lost(cmd, m.el, before_typing)):
@@ -3553,6 +3674,7 @@ class Brain:
                     elif how == "empty":  # an app may write it its own way, or show it late
                         self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "untyped")
                         return False
+            self._fill_clicked = None
             if not moved:
                 break
             if self._stopping():
@@ -3621,7 +3743,13 @@ class Brain:
         text = cmd.args.get("text")
         if self.elements is not None:
             args = {"el": m.n, "element": m.el, "table": table.table}
-            press = Command("el_press", args, f"press #{m.n}", cmd.index, source=cmd.raw)
+            press = Command(
+                "el_press",
+                args if text is None else {**args, "fill_cmd": cmd},
+                f"press #{m.n}",
+                cmd.index,
+                source=cmd.raw,
+            )
             if text is None:
                 return [press]
             typed = Command("el_type", {**args, "text": text}, f"type #{m.n} {quote(text)}", cmd.index, source=cmd.raw)
@@ -3637,6 +3765,7 @@ class Brain:
         if text is None:
             return [click]
         click.args["filled"] = m.el
+        click.args["fill_cmd"] = cmd
         return [click, Command("type", {"text": text, "filled": m.el}, f"type {quote(text)}", cmd.index)]
 
     def _asked(self) -> bool:

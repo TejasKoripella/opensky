@@ -17,7 +17,7 @@ from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Co
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
-from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
+from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside, secure_field
 from ..tasks.routines import Recording
 
 
@@ -403,6 +403,14 @@ def _cmd_serial(cmd_id) -> int:
     return 0
 
 
+def _focus_key(f) -> tuple[str, str, str] | None:
+    """Identity of a raw client.state `ax_focus` dict for stale-report checks."""
+    if not isinstance(f, dict):
+        return None
+    role, title, context = (_clean_text(f.get(k)) or "" for k in ("role", "title", "context"))
+    return (role[:64], title, context) if role else None
+
+
 def recoverable(error, mode):
     """The planner hint for a client refusal it may recover from, else None."""
     if not isinstance(error, str) or mode not in ("background", "dry-run"):
@@ -427,6 +435,8 @@ class SessionBrain(Brain):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._fill_click_serial: int | None = None
+        self._fill_before_focus: tuple[str, str, str] | None = None
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -476,6 +486,31 @@ class SessionBrain(Brain):
         s.focus_moved_t = self._focus_moved_t
         s.focus_moved_serial = s.serial
 
+    def _ax_focus(self, *, lag: bool = True, since: int | None = None):
+        s = self.executor.s
+        if lag and getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
+        f = s.state.get("ax_focus")
+        if not isinstance(f, dict):
+            return None
+        after = _cmd_serial(f.get("after_cmd"))
+        floor = getattr(s, "focus_moved_serial", 0)
+        if since is not None:
+            floor = min(floor, since)
+        if after < floor or after > s.serial:
+            # Older than the last focus move, or naming a command this
+            # session never sent (c_999999999999): not a report to trust.
+            return None
+        role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
+        if not role:
+            return None
+        el = {"role": role[:64]}
+        if title:
+            el["title"] = title
+        if context:
+            el["dialog"] = context
+        return el
+
     def client_focus(self):
         """The focused element of the target app (the frontmost app without
         one) from the client's last client.state `ax_focus`: {role, title,
@@ -489,25 +524,27 @@ class SessionBrain(Brain):
         A report without `after_cmd` counts only before any line moved focus.
         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
         that line ran."""
+        return self._ax_focus(lag=True)
+
+    def _observed_focus(self):
+        el = self._ax_focus(lag=False, since=self._fill_click_serial)
+        if el is None:
+            return None
         s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
-            return None
+        fresh = getattr(s, "state_t", 0.0) >= getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S
+        if fresh or secure_field(el):
+            return el
+        # Within FOCUS_REPORT_LAG_S of the click, a slow app may not have moved
+        # focus yet: a report after the click still naming the pre-click focus
+        # is ignored as stale until a later command or the lag confirms it.
         f = s.state.get("ax_focus")
-        if not isinstance(f, dict):
+        after = _cmd_serial(f.get("after_cmd")) if isinstance(f, dict) else 0
+        if (
+            self._fill_before_focus is not None
+            and _focus_key(f) == self._fill_before_focus
+            and (self._fill_click_serial is None or after <= self._fill_click_serial)
+        ):
             return None
-        after = _cmd_serial(f.get("after_cmd"))
-        if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
-            # Older than the last focus move, or naming a command this
-            # session never sent (c_999999999999): not a report to trust.
-            return None
-        role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
-        if not role:
-            return None
-        el = {"role": role[:64]}
-        if title:
-            el["title"] = title
-        if context:
-            el["dialog"] = context
         return el
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
@@ -532,6 +569,11 @@ class SessionBrain(Brain):
             sync_held(self.executor.held, s.state.get("held", []))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        if cmd.verb in ("click", "el_press") and cmd.args.get("fill_cmd") is not None:
+            self._fill_click_serial = s.serial
+            self._fill_before_focus = _focus_key(s.state.get("ax_focus"))
+        elif cmd.args.get("fill_cmd") is None and cmd.args.get("filled") is None:
+            self._fill_click_serial = self._fill_before_focus = None
         # Where the line will act, so the overlay can fly there while the gate
         # decides (feedback only: nothing is posted before the gate allows it,
         # and a denied or stopped line never reaches the client).

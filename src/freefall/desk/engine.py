@@ -488,6 +488,11 @@ class DeskBrain(Brain):
             await asyncio.sleep(0.015)
         return "elsewhere" if on is False else await eng.compare(text) or "unknown"
 
+    async def _focus_lost(self, el: dict, table, *, step: int = 1) -> bool:
+        if step > 1 and await self.engine.has_keyboard(el) is False:
+            return True
+        return await super()._focus_lost(el, table, step=step)
+
     async def text_lost(self, el: dict, text: str) -> str | None:
         end = time.monotonic() + ARRIVE_S
         # Next to what was there before is not in place of it.
