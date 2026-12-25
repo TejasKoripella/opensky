@@ -96,7 +96,11 @@ public enum AXSearch {
             // or sheet inside a dialog).
             if !isRoot, transient.contains(where: { CFEqual($0.node.element, n.element) }) { continue }
             let at = batch.read(n.element, shape)
-            let role = at.string(kAXRoleAttribute) ?? "", subrole = at.string(kAXSubroleAttribute) ?? ""
+            let role = at.string(kAXRoleAttribute) ?? ""
+            var subrole = at.string(kAXSubroleAttribute) ?? ""
+            // Before a text field's name and value are read: "no subrole" is
+            // asked again on its own, in case the batch left it out.
+            if subrole.isEmpty, AXNode.textRoles.contains(role) { subrole = batch.unread(n.element).string(kAXSubroleAttribute) ?? "" }
             if isSecure(role: role, subrole: subrole) {
                 // Listed by role and frame only (never a name or value), so
                 // the brain's gate can tell a click or typing lands in a

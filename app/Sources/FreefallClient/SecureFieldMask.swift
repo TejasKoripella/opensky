@@ -764,8 +764,18 @@ public final class SecureFieldMask: @unchecked Sendable {
     static func scan(windows: [AXUIElement], maxNodes: Int, end: Double, batch: AXBatch = AXBatch(),
                      frame: (AXUIElement) -> AXRead<CGRect> = { SecureFieldMask.frame($0) },
                      now: () -> Double = { ProcessInfo.processInfo.systemUptime }) -> Scan {
+        var end = end
         func late() -> Bool { now() >= end }
         var batch = batch
+        // A batch without the answers it `needs` gets its time back, so the walk still
+        // gets as far as one read at a time. A timeout ends batching, so that
+        // is one messaging timeout at most.
+        func ask(_ el: AXUIElement, _ names: [String], needs: Int) -> AXBatch.Answer {
+            let start = now()
+            let read = batch.read(el, names)
+            if !read.got.map(\.name).starts(with: names.prefix(needs)) { end += now() - start }
+            return read
+        }
         var out = Scan(rects: [])
         // Reads saved so far, against one read per attribute. An element's
         // subrole and children are read along with its role only out of these
@@ -783,7 +793,7 @@ public final class SecureFieldMask: @unchecked Sendable {
                 var read = batch.unread(el)
                 if saved >= 1 {
                     saved -= 1
-                    read = batch.read(el, [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute])
+                    read = ask(el, [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute], needs: 1)
                 }
                 tagged.append((read, read.attr(kAXRoleAttribute) as? String ?? ""))
             }
@@ -794,11 +804,16 @@ public final class SecureFieldMask: @unchecked Sendable {
         while var (read, role) = stack.popLast() {
             guard seen < maxNodes, !late() else { out.capped = true; break }
             seen += 1
-            if read.got.isEmpty {
-                read = batch.read(read.element, [kAXSubroleAttribute, kAXChildrenAttribute])
-                if !read.got.isEmpty { saved += 0.5 }
+            let early = read.got.first { $0.name == kAXSubroleAttribute }?.value as? String ?? ""
+            if AXNode.textRoles.contains(role) || role.isEmpty || ElementContext.isSecure(role: role, subrole: early) {
+                // May be a password field, or have become one since it was
+                // pushed: asked now, on its own, unless it already said so.
+                if !ElementContext.isSecure(role: role, subrole: early) { read = batch.unread(read.element) }
+            } else if read.got.isEmpty {
+                read = ask(read.element, [kAXSubroleAttribute, kAXChildrenAttribute], needs: 2)
+                if read.got.count == 2 { saved += 0.5 }
             } else {
-                saved += 2
+                saved += Double(read.got.count - 1)
             }
             if ElementContext.isSecure(role: role, subrole: read.attr(kAXSubroleAttribute) as? String ?? "") {
                 if case .value(let f) = frame(read.element), [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite),
