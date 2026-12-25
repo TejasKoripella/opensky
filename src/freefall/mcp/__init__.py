@@ -96,7 +96,10 @@ class Bridge:
             try:
                 writer.write(json.dumps(request).encode() + b"\n")
                 await writer.drain()
-                response = json.loads(await reader.readline())
+                reply = await reader.readline()
+                if not reply:
+                    raise ValueError("the Freefall brain closed the connection without answering; is it still running?")
+                response = json.loads(reply)
             finally:
                 writer.close()
             if token is not None and response.get("error") == "unauthorized":
