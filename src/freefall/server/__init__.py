@@ -300,7 +300,11 @@ async def serve(host, port, cfg):
     from ..agents import antigravity
 
     hub = Hub(cfg, owner_token=take_owner_token())
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    # No compression: the app is on this computer, so deflating every JPEG frame
+    # there only to inflate it here costs CPU on both sides and saves nothing.
+    async with listen(
+        hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger(), compression=None
+    ):
         async with open_control(hub, port):
             try:
                 await asyncio.Future()

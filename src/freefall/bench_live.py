@@ -231,7 +231,9 @@ class Bench:
         from .server import Hub
 
         self.hub = Hub(self.cfg)
-        self.server = await serve(self.hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None])
+        self.server = await serve(
+            self.hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None], compression=None
+        )
         self.port = self.server.sockets[0].getsockname()[1]
 
     async def fixture_up(self) -> None:
