@@ -32,7 +32,6 @@ CHANGED = 48  # of 255: more than JPEG makes of the same picture
 # A control this many times as tall as the word is what the word is in (a page,
 # a list, a drawing), not what it is written on.
 AROUND = 4.0
-WINDOW_ROLES = frozenset({"AXImage", "AXStaticText"})
 
 Label = tuple[str, float, float, float, float]  # text, left, top, right, bottom
 Engine = Callable[[Image.Image], list[Label]]
@@ -210,7 +209,3 @@ class Words:
             self._known = (frame.seq, gray, window, found)
         except Exception:
             pass  # the window went away; the next look starts another read
-
-    def close(self) -> None:
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)

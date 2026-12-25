@@ -17,7 +17,6 @@ from __future__ import annotations
 import hashlib
 import math
 import os
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image
@@ -39,8 +38,8 @@ SURE = 0.6
 GAP = 0.6  # of a line's height without ink: two names, not one
 
 
-def engine(folder: Path | None = None) -> Engine | None:
-    folder = folder or models_root() / "words"
+def engine() -> Engine | None:
+    folder = models_root() / "words"
     files = {name: folder / name for name in SHA256}
     if not all(p.is_file() for p in files.values()):
         return None

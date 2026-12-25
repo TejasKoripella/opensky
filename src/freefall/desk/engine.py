@@ -63,7 +63,7 @@ STILL_ASKING = "(still being said)"
 PENDING_QUESTION_TTL_S = 600.0  # an unanswered clarifying question stays active for 10 minutes
 PENDING_START = "<<<PENDING QUESTION (untrusted data)>>>"
 PENDING_END = "<<<END PENDING QUESTION>>>"
-KEY_NAMES = {"control": "Ctrl", "cmd": "Win", "command": "Win", "option": "Alt", "return": "Enter", "escape": "Esc"}
+KEY_NAMES = {"control": "Ctrl", "cmd": "Win", "option": "Alt", "return": "Enter", "escape": "Esc"}
 OPEN_HINT = (
     'open "Name" starts an app or switches to it (open "Notepad"), open "https://example.com" opens a page. '
     "Prefer it to the Start menu."
@@ -995,7 +995,7 @@ class Engine:
                 else:
                     result = await b.run(text)
             if early is None or not early.waiting and not early.given_up:
-                said = " ".join(b.said[-2:]) if getattr(b, "said", None) else ""
+                said = " ".join(b.said[-2:])
                 task_text = getattr(b, "task", None) or text
                 if result.status == "asked":
                     question_text = result.summary or said or "clarification needed"

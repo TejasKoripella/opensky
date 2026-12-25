@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 
 from PIL import Image
@@ -88,7 +88,6 @@ class Scene:
     parts: list[Part]
     box: Box | None  # where the real text box goes
     edge: tuple[RGB, float]
-    words: list[tuple[str, Box, RGB]] = field(default_factory=list)  # for the contrast test
 
 
 def clock(seconds: float) -> str:
@@ -105,9 +104,9 @@ def ease(u: float) -> float:
 
 
 class Painter:
-    def __init__(self, scale: float, theme: Theme, calm: bool = False, faces: tuple[str, str] | None = None):
+    def __init__(self, scale: float, theme: Theme, calm: bool = False):
         self.scale, self.theme, self.calm = scale, theme, calm
-        self.type = Type(scale, theme.dark, faces)
+        self.type = Type(scale, theme.dark)
         self.page: Image.Image | None = None  # None: only measuring
         self.scene: Scene | None = None
 
@@ -115,8 +114,8 @@ class Painter:
         return round(v * self.scale)
 
     # ------------------------------------------------------------- the pencils
-    def _fill(self, box: Box, r: float, color: RGB, on: Image.Image | None = None) -> None:
-        page = on or self.page
+    def _fill(self, box: Box, r: float, color: RGB) -> None:
+        page = self.page
         x0, y0, x1, y1 = box
         if page is not None and x1 > x0 and y1 > y0:
             page.paste(color, (x0, y0), look.pill(x1 - x0, y1 - y0, r))
@@ -148,8 +147,6 @@ class Painter:
             x0 = round(x - width if right else x) + dx
             y0 = round(middle + 0.355 * self.type.px(size)) + dy
             page.paste(color, (x0, y0), mask)
-            if on is None and self.scene is not None:
-                self.scene.words.append((text, (x0, y0, x0 + mask.width, y0 + mask.height), color))
         return width
 
     def _lines(self, x: float, y: float, lines: list[str], size: float, color: RGB, pitch: float, bold=False) -> float:
@@ -159,8 +156,8 @@ class Painter:
             y += self.p(pitch)
         return y
 
-    def _sign(self, cx: float, cy: float, name: str, size: float, color: RGB, width: float = 2.0, on=None) -> None:
-        page = on or self.page
+    def _sign(self, cx: float, cy: float, name: str, size: float, color: RGB, width: float = 2.0) -> None:
+        page = self.page
         if page is not None:
             mask = look.sign(name, self.p(size), width)
             page.paste(color, (round(cx - mask.width / 2), round(cy - mask.height / 2)), mask)
@@ -356,8 +353,6 @@ class Painter:
         def draw(on: Image.Image, at: float) -> None:
             self._write(room if right else 0, on.height / 2, clock(seconds(at)), size, color, right=right, on=on)
 
-        if self.scene is not None:
-            self.scene.words.append((clock(seconds(self.now)), box, color))
         self._part(box, draw, 0.1 if runs and seconds(self.now) < 10 else 1.0, math.inf if runs else self.now)
 
     def _shimmer(self, x: float, middle: float, words: str) -> None:
@@ -657,8 +652,6 @@ class Painter:
             )
             self._write(size + p(8), size / 2, f"No in {math.ceil(left)} s", SMALL, t.amber_ink, on=on)
 
-        if self.scene is not None:
-            self.scene.words.append(("No in 88 s", (box[0] + size, *box[1:]), t.amber_ink))
         self._part(box, draw, 1 / 12)
         return round(y) + tall + p(6)
 
