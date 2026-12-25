@@ -16,14 +16,29 @@ from __future__ import annotations
 
 import array
 import math
+import warnings
+from collections import deque
 from dataclasses import dataclass, field
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:  # Python 3.13+
+    _audioop = None
 
 
 def rms_dbfs(pcm: bytes) -> float:
-    s = array.array("h")
-    s.frombytes(pcm[: len(pcm) // 2 * 2])
-    if not s:
+    n = len(pcm) // 2 * 2
+    if not n:
         return -120.0
+    if _audioop is not None:
+        r = _audioop.rms(pcm[:n], 2)
+        if r <= 0:
+            return -120.0
+        return 20 * math.log10(r / 32768.0)
+    s = array.array("h")
+    s.frombytes(pcm[:n])
     acc = sum(x * x for x in s) / len(s)
     if acc <= 0:
         return -120.0
@@ -57,7 +72,7 @@ class EnergyVAD:
     _peak_db: float = -120.0  # loudest chunk of this utterance
     _active: bool = False
     _buf: bytearray = field(default_factory=bytearray)
-    _pre: list[bytes] = field(default_factory=list)
+    _pre: deque[bytes] = field(default_factory=lambda: deque(maxlen=10))
     _total_samples: int = 0
 
     @property
@@ -77,7 +92,7 @@ class EnergyVAD:
             self.noise_db = 0.95 * self.noise_db + 0.05 * db
         out: list[VADEvent] = []
         if not self._active:
-            self._pre = (self._pre + [pcm])[-10:]
+            self._pre.append(pcm)
             self._voiced_samples = self._voiced_samples + samples if voiced else 0
             self._peak_db = max(self._peak_db, db) if voiced else -120.0
             if self._voiced_samples * 1000 >= self.start_ms * self.rate:
@@ -109,7 +124,7 @@ class EnergyVAD:
             self._voiced_samples = 0
             self._peak_db = -120.0
             self._buf = bytearray()
-            self._pre = []
+            self._pre.clear()
         return out
 
     def utterance(self) -> bytes:
