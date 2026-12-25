@@ -56,6 +56,9 @@ IN_RATE = 16_000
 OUT_RATE = 24_000
 KEEPALIVE_S = 0.1  # zero PCM every 100 ms while the mic sends nothing
 MAX_EDGE = 1280  # screen frames: at most 1280 px on the longest edge
+RECONNECT_DELAYS_S = (0.0, 0.5, 1.5)  # one failed attempt must not end the session
+READY_WAIT_S = 5.0
+OLD_SOCKET_CLOSE_S = 1.0  # the user's voice waits while the old socket closes
 TEXT_TURN_MODELS = ("gemini-live-1",)  # duplex models take no text turns
 
 
@@ -145,6 +148,9 @@ class GeminiInteractionsBackend:
         self._cm = None
         self._ws = None
         self._lock = asyncio.Lock()
+        # Set while input may be sent: not before the server has confirmed
+        # the interaction on this socket. Also set by close(), to wake senders.
+        self._ready = asyncio.Event()
         self._keepalive: asyncio.Task | None = None
         self._last_audio = -1e9
         self._closed = False
@@ -187,14 +193,20 @@ class GeminiInteractionsBackend:
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         self._system, self._tools = system, tuple(tools)
         self._closed = False
+        self._ready.clear()
         await self._open()
         try:
-            await self._send(create_event(self.model, system, tools, thinking=self.thinking, voice=self.voice))
-            await self._await_created()
+            await self._handshake(create_event(self.model, system, tools, thinking=self.thinking, voice=self.voice))
         except BaseException:
             await self.close()
             raise
         self._keepalive = asyncio.create_task(self._keep_alive())
+
+    async def _handshake(self, first: dict) -> None:
+        await self._ws.send(json.dumps(first, separators=(",", ":")))
+        self.last_send_at = self._clock()
+        await self._await_created()
+        self._ready.set()
 
     async def _await_created(self, timeout: float = 30.0) -> None:
         async with asyncio.timeout(timeout):
@@ -216,20 +228,28 @@ class GeminiInteractionsBackend:
         """Server drained the stream leg: attach again to the same interaction."""
         if not self.interaction_id or self._closed:
             return False
+        self._ready.clear()
+        for delay in RECONNECT_DELAYS_S:
+            await self._drop_socket()
+            await asyncio.sleep(delay)
+            try:
+                await self._open()
+                await self._handshake({"event_type": "interaction.connect", "id": self.interaction_id})
+            except Exception:
+                continue
+            self.reconnects += 1
+            return True
+        await self._drop_socket()
+        return False
+
+    async def _drop_socket(self) -> None:
         old, self._cm, self._ws = self._cm, None, None
         if old is not None:
             try:
-                await old.__aexit__(None, None, None)
+                async with asyncio.timeout(OLD_SOCKET_CLOSE_S):
+                    await old.__aexit__(None, None, None)
             except Exception:
                 pass
-        try:
-            await self._open()
-            await self._send({"event_type": "interaction.connect", "id": self.interaction_id})
-            await self._await_created()
-        except Exception:
-            return False
-        self.reconnects += 1
-        return True
 
     def _closed_error(self, exc: ConnectionClosed) -> ProviderError:
         close = exc.rcvd or exc.sent
@@ -251,24 +271,27 @@ class GeminiInteractionsBackend:
         return [e for e in events if isinstance(e, dict)]
 
     async def _send(self, payload: dict) -> None:
-        if self._ws is None:
-            if self._closed:
-                raise ProviderError("Gemini Live WebSocket is not connected")
-            for _ in range(50):  # a reconnect is in progress
-                await asyncio.sleep(0.1)
-                if self._ws is not None or self._closed:
-                    break
-            if self._ws is None:
-                raise ProviderError("Gemini Live WebSocket is not connected")
-        async with self._lock:
-            await self._ws.send(json.dumps(payload, separators=(",", ":")))
-        self.last_send_at = self._clock()
+        text = json.dumps(payload, separators=(",", ":"))
+        while True:
+            try:
+                async with asyncio.timeout(READY_WAIT_S):
+                    await self._ready.wait()
+            except TimeoutError:
+                raise ProviderError("Gemini Live is reconnecting") from None
+            async with self._lock:
+                if not self._ready.is_set():
+                    continue  # reconnecting since this waited for the lock
+                if self._ws is None:
+                    raise ProviderError("Gemini Live WebSocket is not connected")
+                await self._ws.send(text)
+            self.last_send_at = self._clock()
+            return
 
     async def _keep_alive(self) -> None:
         silence = base64.b64encode(bytes(int(IN_RATE * KEEPALIVE_S) * 2)).decode()
         while not self._closed:
             await asyncio.sleep(KEEPALIVE_S)
-            if self._clock() - self._last_audio >= KEEPALIVE_S and self._ws is not None:
+            if self._clock() - self._last_audio >= KEEPALIVE_S and self._ready.is_set():
                 try:
                     await self._send({"event_type": "input.audio.append", "data": silence})
                 except Exception:
@@ -330,11 +353,17 @@ class GeminiInteractionsBackend:
                     yield LiveEvent("closed")
                     return
                 batch = self._decode(raw)
+            moved = False
             for ev in batch:
+                moved = moved or ev.get("event_type") == "interaction.requires_reconnection"
                 for out in self._map(ev, sources):
                     yield out
                     if out.kind == "closed":
                         return
+            if moved and not self._closed and not await self._reconnect():
+                yield LiveEvent("error", text="Gemini Live could not reconnect")
+                yield LiveEvent("closed")
+                return
 
     def _map(self, ev: dict, sources: dict[str, str]) -> list[LiveEvent]:
         kind = ev.get("event_type", "")
@@ -419,6 +448,7 @@ class GeminiInteractionsBackend:
 
     async def close(self) -> None:
         self._closed = True
+        self._ready.set()
         if self._keepalive is not None:
             self._keepalive.cancel()
             await asyncio.gather(self._keepalive, return_exceptions=True)

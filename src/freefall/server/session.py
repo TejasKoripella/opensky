@@ -1535,7 +1535,7 @@ class Session:
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
     async def live_start(self, provider=None, speak=False, voice_ok=False):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
+        from ..live import LIVE_VENDORS, LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
 
         if self.live is not None or self.guard_tripped():
             return
@@ -1584,7 +1584,9 @@ class Session:
         for n, candidate in enumerate(candidates):
             backend = None
             try:
-                backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms)
+                # Realtime defaults to text output unless the user chose spoken replies.
+                voice = {"speak": speak} if LIVE_VENDORS.get(split_spec(candidate)[0]) == "openai" else {}
+                backend = make_backend(candidate, cfg, silence_ms=cfg.live_silence_ms, **voice)
                 grounder = None
                 if cfg.grounder:
                     try:

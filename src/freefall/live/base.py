@@ -76,6 +76,10 @@ class LiveEvent:
     audio: bytes = b""
     active: bool = False
     usage: Usage | None = None
+    # The provider's id of the user utterance an `activity` start or a
+    # transcript belongs to, when it has one: a transcript can arrive after
+    # the next utterance has begun.
+    utterance: str = ""
 
 
 class LiveBackend(Protocol):
