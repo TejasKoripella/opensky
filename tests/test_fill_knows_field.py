@@ -55,7 +55,6 @@ def _make_brain(
     *,
     platform: str = "macos",
     decider=None,
-    elements: ElementStore | None = None,
     confirmations: bool = True,
     confirm=None,
 ):
@@ -81,13 +80,12 @@ def _make_brain(
         killswitch=kill,
         config=BrainConfig(platform=platform),
         printer=lambda _: None,
-        elements=elements,
     )
     brain.task = "Work through this for me please"
     return brain, gate
 
 
-def _fill_parts(brain: Brain, el: dict, text: str, *, platform: str = "macos", extra_screen: list[dict] | None = None):
+def _fill_parts(brain: Brain, el: dict, text: str, *, extra_screen: list[dict] | None = None):
     """Build table, fill cmd, click, brain's own select-all, and type for `el`."""
     raw_els = [{**el, "n": 1}] + [{**e, "n": i + 2} for i, e in enumerate(extra_screen or [])]
     brain.table = _table(raw_els)
@@ -290,7 +288,7 @@ class FillFieldTargets(unittest.TestCase):
     ):
         brain, gate = _make_brain(platform=platform, decider=decider, confirmations=confirmations)
         parsed_el, _fill_cmd, click, select, typed = _fill_parts(
-            brain, el, text, platform=platform, extra_screen=extra_screen
+            brain, el, text, extra_screen=extra_screen
         )
         brain._plan(click)
         brain._plan(select)
@@ -566,7 +564,7 @@ class BroadDecisionAudit(unittest.TestCase):
                 # Before: simulate old _plan clearing _focus on select-all (leaving `filled` on typed as old main did).
                 b_before, g_before = _make_brain(platform=platform)
                 _p0, _fc0, click0, _sel0, typed0 = _fill_parts(
-                    b_before, el, text, platform=platform, extra_screen=extra
+                    b_before, el, text, extra_screen=extra
                 )
                 b_before._plan(click0)
                 b_before._focus = None  # old behavior: select-all wiped _focus
@@ -580,7 +578,7 @@ class BroadDecisionAudit(unittest.TestCase):
 
                 # After: real fixed _plan.
                 b_after, g_after = _make_brain(platform=platform)
-                _p1, _fc1, click1, sel1, typed1 = _fill_parts(b_after, el, text, platform=platform, extra_screen=extra)
+                _p1, _fc1, click1, sel1, typed1 = _fill_parts(b_after, el, text, extra_screen=extra)
                 b_after._plan(click1)
                 b_after._plan(sel1)
                 plan_after = b_after._plan(typed1)
@@ -620,7 +618,7 @@ class BroadDecisionAudit(unittest.TestCase):
             with self.subTest(platform=platform, role=role, title=title, text=text):
                 el = {"role": role, "title": title, "x": 200, "y": 60, "w": 400, "h": 30}
                 brain, gate = _make_brain(platform=platform)
-                _p, _fc, click, _sel, typed = _fill_parts(brain, el, text, platform=platform)
+                _p, _fc, click, _sel, typed = _fill_parts(brain, el, text)
                 brain._plan(click)
                 # No select-all in between: matches unmodified main on an empty field.
                 plan = brain._plan(typed)
@@ -642,7 +640,7 @@ class SelectAllRestrictions(unittest.TestCase):
             "w": 300,
             "h": 30,
         }
-        parsed_el, fill_cmd, click, select, typed = _fill_parts(brain, el, "555 010 1234", platform=platform)
+        parsed_el, fill_cmd, click, select, typed = _fill_parts(brain, el, "555 010 1234")
         brain._plan(click)
         self.assertIs(brain._focus, parsed_el)
         return brain, gate, parsed_el, fill_cmd, click, select, typed
@@ -663,7 +661,7 @@ class SelectAllRestrictions(unittest.TestCase):
     def test_model_select_all_after_fill_clears_focus(self):
         brain, gate = _make_brain(platform="macos")
         el = {"role": "AXTextField", "title": "Phone", "x": 200, "y": 60, "w": 300, "h": 30}
-        parsed_el, _fc, click, select, typed = _fill_parts(brain, el, "555 010 1234", platform="macos")
+        parsed_el, _fc, click, select, typed = _fill_parts(brain, el, "555 010 1234")
         brain._plan(click)
         brain._plan(select)
         brain._plan(typed)
@@ -736,7 +734,7 @@ class SelectAllRestrictions(unittest.TestCase):
         # A non-static button sits inside the centre of the field.
         field = {"role": "AXTextField", "title": "Full name", "x": 200, "y": 60, "w": 300, "h": 30}
         cover = {"role": "AXButton", "title": "OK", "x": 320, "y": 65, "w": 60, "h": 20}
-        _el, _fc, click, select, typed = _fill_parts(brain, field, "Ann Lee", platform="macos", extra_screen=[cover])
+        _el, _fc, click, select, typed = _fill_parts(brain, field, "Ann Lee", extra_screen=[cover])
         brain._plan(click)
         self.assertIsNone(brain._focus)
         brain._plan(select)
@@ -767,7 +765,7 @@ class FocusJumpProtection(unittest.TestCase):
             with self.subTest(label=label):
                 brain, gate = _make_brain(platform="macos")
                 el = {"role": "AXTextField", "title": "Full name", "x": 200, "y": 60, "w": 300, "h": 30}
-                _p, _fc, click, select, typed = _fill_parts(brain, el, text, platform="macos")
+                _p, _fc, click, select, typed = _fill_parts(brain, el, text)
                 brain._plan(click)
                 # Simulate client reporting the jumped focus before select-all.
                 brain._observed_focus = lambda nf=new_focus: nf

@@ -64,7 +64,7 @@ class Bench:
             f.meta["captured"] = now if captured is None else captured
         self.ring.push(f)
 
-    async def step(self, line=SCROLL, then=(), client=True, before=None) -> float:
+    async def step(self, line=SCROLL, then=(), client=True) -> float:
         """Send `line`, show `then` ((seconds after it, what), ...), and wait
         for it to land. Seconds that took."""
         from freefall.brain.ahead import screen_of

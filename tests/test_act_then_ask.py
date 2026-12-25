@@ -87,7 +87,6 @@ class ActThenAskTests(unittest.TestCase):
         result = asyncio.run(brain.run("Open Mail"))
 
         self.assertEqual(result.status, "done")
-        self.assertNotEqual(result.status, "asked")
 
     def test_step_run_action_then_say_ends_as_asked(self) -> None:
         async def run_step() -> tuple[StepRun, dict]:

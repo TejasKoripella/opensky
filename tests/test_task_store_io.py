@@ -29,7 +29,6 @@ class TaskStoreIOTests(unittest.TestCase):
             store = TaskStore(db_path, session="s1")
             try:
                 commits = 0
-                store.db.set_trace_callback(lambda sql: None)
 
                 def on_commit(sql: str) -> None:
                     nonlocal commits
