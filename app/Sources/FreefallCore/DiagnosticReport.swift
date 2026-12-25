@@ -104,27 +104,30 @@ public enum DiagnosticReport {
     /// other lines were left out.
     public static func safeLines(_ text: String, secrets: [String], home: String = NSHomeDirectory(),
                                  limit: Int = logLines) -> (lines: [String], left: Int) {
-        var kept: [String] = []
+        // Scrubbing looks at one line at a time and is slow, so it waits until
+        // the last `limit` lines are known. Every line returned is scrubbed,
+        // but for the fixed traceback header.
+        var kept: [(line: String, scrub: Bool)] = []
         var left = 0
         var inTraceback = false
         for raw in text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init) {
             let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
             if line.hasPrefix("Traceback (most recent call last)") {
                 inTraceback = true
-                kept.append(line)
+                kept.append((line, false))
                 continue
             }
             if inTraceback {
                 if line.hasPrefix(" ") || line.hasPrefix("\t") {
-                    kept.append(scrub(line, secrets: secrets, home: home))  // frames and source lines
+                    kept.append((line, true))  // frames and source lines
                     continue
                 }
                 inTraceback = false
-                kept.append(scrub(line, secrets: secrets, home: home))  // the exception itself
+                kept.append((line, true))  // the exception itself
                 continue
             }
             if let safe = allowed(line) {
-                kept.append(scrub(safe, secrets: secrets, home: home))
+                kept.append((safe, true))
             } else {
                 left += 1
             }
@@ -133,8 +136,12 @@ public enum DiagnosticReport {
             left += kept.count - limit
             kept = Array(kept.suffix(limit))
         }
-        return (kept, left)
+        return (kept.map { $0.scrub ? scrub($0.line, secrets: secrets, home: home) : $0.line }, left)
     }
+
+    // Built once: a regex literal inside `allowed` is compiled again for every line.
+    private static let taskLine = #/^task (\S+) (\w+)(?:: (.*))?$/#
+    private static let errorLine = #/^[A-Za-z_][\w.]*(Error|Exception|Warning|Exit|Interrupt)\b/#
 
     /// The line to keep (maybe shortened), or nil to leave it out.
     static func allowed(_ line: String) -> String? {
@@ -144,7 +151,7 @@ public enum DiagnosticReport {
         // ("Task stopped: <summary>", an error's echoed body) can carry model
         // or instruction text. A colon inside a word (a model spec such as
         // openai:gpt-6-luna) is not a separator.
-        if let m = line.firstMatch(of: #/^task (\S+) (\w+)(?:: (.*))?$/#) {
+        if line.hasPrefix("task "), let m = line.firstMatch(of: taskLine) {
             let head = "task \(m.1) \(m.2)"
             guard m.2 != "done", let message = m.3.map(String.init) else { return head }
             let first = message.range(of: ": ").map { String(message[..<$0.lowerBound]) } ?? message
@@ -154,7 +161,7 @@ public enum DiagnosticReport {
         let prefixes = ["brain listening", "freefall ", "provider ", "push to talk:", "refused ", "Could not ",
                         "WARNING", "ERROR", "error:", "warning:"]
         if prefixes.contains(where: { line.hasPrefix($0) }) { return line }
-        if line.firstMatch(of: #/^[A-Za-z_][\w.]*(Error|Exception|Warning|Exit|Interrupt)\b/#) != nil { return line }
+        if line.firstMatch(of: errorLine) != nil { return line }
         return nil
     }
 
