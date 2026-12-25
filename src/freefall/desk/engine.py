@@ -551,6 +551,7 @@ class Engine:
         self.agent_run: StepRun | None = None  # a task Antigravity is doing through `freefall mcp`
         self.port = int(os.environ.get("FREEFALL_PORT") or 8765)
         self._control: Any = None  # where `freefall mcp` reaches this engine
+        self._unfinished: dict[int, str] = {}  # task id -> how a run that did not complete ended
         # Set by the panel: move out of the way of this screen point.
         self.make_room: Callable[[float, float], None] | None = None
         # Set by the panel: the user's pointer is on it.
@@ -1169,7 +1170,7 @@ class Engine:
                     raise ValueError(f"this Freefall runs in {self.mode} mode with the model the user chose")
                 key = self.tasks.add(text, activate=True).id
                 task = asyncio.get_running_loop().create_task(self.run(text))
-                task.add_done_callback(lambda t: (self.tasks.done(key), t.cancelled() or t.exception()))
+                task.add_done_callback(lambda t: self._ran(key, t))
                 self._started = task
                 return {"task_id": key, "title": text, "state": "active"}
             case "set_mode":
@@ -1185,9 +1186,23 @@ class Engine:
     def mode(self) -> str:
         return "drive" if self.live else "dry-run"
 
+    def _ran(self, key: int, task: asyncio.Task) -> None:
+        """A `run_task` run ended: note how, for the agent that polls it."""
+        result = None if task.cancelled() or task.exception() else task.result()
+        status = getattr(result, "status", "stopped")
+        if status == "asked":
+            self._unfinished[key] = "needs_input"
+        elif status not in ("done", "unverified"):
+            self._unfinished[key] = "stopped"
+        self.tasks.done(key)
+
     def _told(self) -> list[dict]:
-        out = {"done": "completed"}
-        return [dict(id=t.id, title=t.title, state=t.status, outcome=out.get(t.status)) for t in self.tasks.list()]
+        out = []
+        for t in self.tasks.list():
+            state, ended = t.status, self._unfinished.get(t.id)
+            outcome = (ended or "completed") if state == "done" else None
+            out.append(dict(id=t.id, title=t.title, state="stopped" if ended == "stopped" else state, outcome=outcome))
+        return out
 
     async def _outside(self, lines: list[str]) -> dict:
         """Lines from an agent the user started somewhere else (Antigravity's
