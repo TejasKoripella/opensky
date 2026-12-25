@@ -10,7 +10,7 @@ Colours, the Drop and its states come from the Mac app (UI/Theme.swift).
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -238,25 +238,46 @@ class Type:
             kept = head  # one or two letters of a word say nothing
         return kept.rstrip(" ,.;:–-“\"'(") + "…"
 
-    def wrap(self, text: str, size: float, room: float, most: int, bold: bool = False) -> list[str]:
-        """At most `most` lines; what does not fit ends in an ellipsis."""
-        lines: list[str] = []
+    def _fits(self, word: str, size: float, room: float, bold: bool) -> int:
+        """How many letters of `word` fit in `room`. Looks at little more than
+        a line of it, however long it is: this runs while the panel waits."""
+        low, high = 0, min(64, len(word))
+        while self.width(word[:high], size, bold) <= room:
+            if high == len(word):
+                return high
+            low, high = high, min(2 * high, len(word))
+        high -= 1
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (middle, high) if self.width(word[:middle], size, bold) <= room else (low, middle - 1)
+        return low
+
+    def _broken(self, text: str, size: float, room: float, bold: bool) -> Iterator[str]:
+        """The text in as many lines as it takes."""
         for paragraph in text.splitlines():
             line = ""
             for word in paragraph.split():
-                while self.width(word, size, bold) > room:  # a long address
-                    fits = next(
-                        n for n in range(len(word), 0, -1) if n == 1 or self.width(word[:n], size, bold) <= room
-                    )
-                    lines += [line, word[:fits]] if line else [word[:fits]]
+                while (fits := self._fits(word, size, room, bold)) < len(word):  # a long address
+                    if line:
+                        yield line
+                    fits = max(1, fits)
+                    yield word[:fits]
                     line, word = "", word[fits:]
                 if line and self.width(f"{line} {word}", size, bold) > room:
-                    lines.append(line)
+                    yield line
                     line = word
                 else:
                     line = f"{line} {word}".strip()
             if line:
-                lines.append(line)
+                yield line
+
+    def wrap(self, text: str, size: float, room: float, most: int, bold: bool = False) -> list[str]:
+        """At most `most` lines; what does not fit ends in an ellipsis."""
+        lines: list[str] = []
+        for line in self._broken(text, size, room, bold):
+            lines.append(line)
+            if len(lines) > most and self.width(" ".join(lines[most - 1 :]), size, bold) > room:
+                break  # the last line is full: nothing after this is seen
         if len(lines) > most:
             lines = [*lines[: most - 1], self.cut(" ".join(lines[most - 1 :]), size, room, bold)]
         return lines

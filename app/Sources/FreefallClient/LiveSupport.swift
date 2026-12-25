@@ -52,16 +52,33 @@ public enum AXSearch {
     }
 
     /// The walk behind `elements` and the element table (`ElementReader`):
-    /// each listed element with its AX handle.
-    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
+    /// each listed element with its AX handle and, from the same reads, its
+    /// snapshot (nil for a password field, whose name the walk never reads).
+    static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [Listed]) {
         guard let a, let m = mapping else { return (nil, []) }
         let root = AXNode.application(pid: a.processIdentifier)
-        var out: [(AXNode, AXElementInfo)] = []
         let windows = root.allWindows
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
         // Only this app's tree: the same root, the same secure-field rule.
         let transient = transientRoots(root, windows: windows)
+        return (a.localizedName, walk(windows: windows, transient: transient, m, limit: limit, maxNodes: maxNodes))
+    }
+
+    typealias Listed = (AXNode, AXElementInfo, ElementSnapshot?)
+
+    /// Read first for every element. Nothing here is a password field's name or value.
+    private static let shape = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute]
+    /// Read next, only when the element is not a password field: what an
+    /// element that is not listed passes on, and all of a listed one.
+    private static let unlisted = [kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute]
+    private static let listed = unlisted + [kAXIdentifierAttribute, "AXPlaceholderValue", kAXHelpAttribute, kAXValueAttribute,
+                                            kAXEnabledAttribute]
+
+    static func walk(windows: [AXNode], transient: [(node: AXNode, layer: String)], _ m: Mapping, limit: Int, maxNodes: Int,
+                     batch: AXBatch = AXBatch()) -> [Listed] {
+        var batch = batch
+        var out: [Listed] = []
         // Each node with the nearest named ancestor and the dialog text it
         // inherits (ElementContext), for the brain's safety gate, and the
         // open container it sits in (`layer`).
@@ -78,31 +95,37 @@ public enum AXSearch {
             // from its window, nor from a dialog window it sits in (a popover
             // or sheet inside a dialog).
             if !isRoot, transient.contains(where: { CFEqual($0.node.element, n.element) }) { continue }
-            let role = n.role, subrole = n.subrole
+            let at = batch.read(n.element, shape)
+            let role = at.string(kAXRoleAttribute) ?? "", subrole = at.string(kAXSubroleAttribute) ?? ""
             if isSecure(role: role, subrole: subrole) {
                 // Listed by role and frame only (never a name or value), so
                 // the brain's gate can tell a click or typing lands in a
                 // password field; nothing under it is walked.
-                if let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
-                    out.append((n, AXElementInfo(role: "AXSecureTextField", x: r.x, y: r.y, w: r.w, h: r.h)))
+                if let f = at.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
+                    out.append((n, AXElementInfo(role: "AXSecureTextField", x: r.x, y: r.y, w: r.w, h: r.h), nil))
                 }
                 continue
             }
             let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
-            let title = n.title, label = n.label
-            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1, let r = shotRect(f, m) {
-                let id = n.identifier
-                let placeholder = n.string("AXPlaceholderValue") ?? ""
-                let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
-                let value = String((n.value ?? "").prefix(120))
+            let frame = roles.contains(role) ? at.frame.flatMap { $0.width > 1 && $0.height > 1 ? $0 : nil } : nil
+            let rect = frame.flatMap { shotRect($0, m) }
+            let v = batch.read(n.element, rect == nil ? unlisted : listed)
+            let title = v.string(kAXTitleAttribute) ?? "", label = v.string(kAXDescriptionAttribute) ?? ""
+            if let f = frame, let r = rect {
+                let id = v.string(kAXIdentifierAttribute) ?? ""
+                let placeholder = v.string("AXPlaceholderValue") ?? ""
+                let help = String((v.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
+                let value = String((v.string(kAXValueAttribute) ?? "").prefix(120))
                 let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
                 if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
                     let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
+                    let snap = ElementReader.snapshot(role: role, title: title, label: label, placeholder: placeholder, id: id, frame: f,
+                                                      enabled: v.attr(kAXEnabledAttribute) as? Bool, pid: n.pid)
                     out.append((n, AXElementInfo(role: reportedRole(role: role, subrole: subrole), title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
                                                  id: id.nilIfEmpty, value: value.nilIfEmpty,
                                                  x: r.x, y: r.y, w: r.w, h: r.h,
                                                  help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
-                                                 dialog: dialog.nilIfEmpty, layer: layer)))
+                                                 dialog: dialog.nilIfEmpty, layer: layer), snap))
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
@@ -110,10 +133,10 @@ public enum AXSearch {
                 let own = title.isEmpty ? label : title
                 let childAncestor = ElementContext.ancestor(role: role, ownName: own, inherited: ancestor)
                 let childDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own) ? dialogText(n, title: own) : dialog
-                stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false) })
+                stack.append(contentsOf: v.children.reversed().map { (AXNode($0), childAncestor, childDialog, layer, false) })
             }
         }
-        return (a.localizedName, out)
+        return out
     }
 
     /// An AX frame (global points) in screenshot pixels, clipped to the

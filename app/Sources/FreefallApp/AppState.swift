@@ -243,7 +243,8 @@ final class AppState: ObservableObject {
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
     /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    /// Always checks fresh Keychain presence so consent cannot rely on a stale cached false.
+    var shownRecipients: [String] { recipients(includeLive: live || wantsLive, freshKey: true) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) && !(wantsLive && liveVoiceUnasked) }
@@ -446,6 +447,8 @@ final class AppState: ObservableObject {
     var savedKeyAccounts: () -> [String] = { KeychainStore.accounts() }
     /// Is a key saved for this account (existence only); `--shot` answers without the Keychain.
     var keyIsSaved: (String) -> Bool = { AppState.keyPresence.has($0) }
+    /// Clears the key presence cache before a fresh consent check; replaced in tests.
+    var clearKeyPresence: () -> Void = { AppState.keyPresence.clear() }
     /// Remembered for a few seconds: the popover's model card asks on every redraw.
     static let keyPresence = KeyPresence(lookup: { KeychainStore.has(account: $0) })
     /// This app's own grants, read without prompting; replaced in tests.
@@ -620,7 +623,7 @@ final class AppState: ObservableObject {
         // Live on, or a new company, asks again.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients(includeLive: false, freshKey: true) })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -685,7 +688,7 @@ final class AppState: ObservableObject {
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
-    func recipients(includeLive: Bool) -> [String] {
+    func recipients(includeLive: Bool, freshKey: Bool = false) -> [String] {
         let env = processEnvironment()
         var loadedConfig = false
         var cachedConfig: String? = nil
@@ -712,8 +715,11 @@ final class AppState: ObservableObject {
         } else {
             decider = Disclosure.deciderSpec(env: env, configText: configText())
         }
+        if freshKey {
+            clearKeyPresence()
+        }
         return Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
-                                     openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localURL,
+                                     openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localURL,
                                      voiceLocal: voiceStaysLocal && !includeLive, decider: decider,
                                      brainSpecs: brainReportsSpecs,
                                      baseURL: { resolveBaseURL(vendor: $0) })
@@ -1485,7 +1491,7 @@ final class AppState: ObservableObject {
         // The Live model's company must be in what the user accepted, and so
         // must sending the voice when the brain's config keeps it here; if
         // not, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)), !liveVoiceUnasked else {
+        guard consent.covers(recipients(includeLive: true, freshKey: true)), !liveVoiceUnasked else {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()
@@ -1775,7 +1781,39 @@ enum HistoryStore {
     }
     /// The file's bytes: the kept records, each typed value only as its length.
     static func encoded(_ t: [TaskRecord], session: String?) -> Data? {
-        try? JSONEncoder().encode(TaskBook.retainingHistory(t, session: session).map(\.persisted))
+        lock.lock()
+        defer { lock.unlock() }
+        return encoded(t, session: session, reusing: &last)
+    }
+    /// The records of one call and their JSON, in file order.
+    typealias Encoded = [(record: TaskRecord, json: Data)]
+    private static var last: Encoded = []
+    private static let lock = NSLock()
+
+    /// Scrubs and encodes only the records that changed since the call that
+    /// left `last`; records no longer kept leave it.
+    static func encoded(_ t: [TaskRecord], session: String?, reusing last: inout Encoded) -> Data? {
+        // Both lists are in the same order, so each search goes on after the last hit.
+        var old = last[...]
+        var new: Encoded = []
+        last = []
+        var out = Data("[".utf8)
+        for r in TaskBook.retainingHistory(t, session: session) {
+            let json: Data
+            if let i = old.firstIndex(where: { $0.record.isUnchanged(r) }) {
+                json = old[i].json
+                old = old[(i + 1)...]
+            } else {
+                guard let d = try? JSONEncoder().encode(r.persisted) else { return nil }
+                json = d
+            }
+            if !new.isEmpty { out.append(UInt8(ascii: ",")) }
+            out.append(json)
+            new.append((r, json))
+        }
+        out.append(UInt8(ascii: "]"))
+        last = new
+        return out
     }
 }
 
@@ -1794,6 +1832,20 @@ extension TaskRecord {
             r.title = "\(title.split(separator: " ", maxSplits: 1)[0]) \(Self.length(value))"
         }
         return r
+    }
+
+    /// True only when `r` would be saved as the same bytes. `==` alone is not
+    /// enough: it calls two spellings of "é" equal. Notes and steps must be the
+    /// very same storage (any write to a copy makes new storage), which also
+    /// keeps this fast however many steps there are.
+    func isUnchanged(_ r: TaskRecord) -> Bool {
+        func same<T>(_ a: [T], _ b: [T]) -> Bool {
+            a.withUnsafeBufferPointer { x in
+                b.withUnsafeBufferPointer { y in x.count == y.count && (x.isEmpty || x.baseAddress == y.baseAddress) }
+            }
+        }
+        return same(steps, r.steps) && same(notes, r.notes) && self == r
+            && [id, run ?? "", title, state, mode].elementsEqual([r.id, r.run ?? "", r.title, r.state, r.mode]) { $0.utf8.elementsEqual($1.utf8) }
     }
 
     /// A title saved as a length: Replay has nothing to run.
