@@ -1995,6 +1995,8 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        # Before stop() waits: the client left, so nothing it said goes to Live.
+        self.cancel_live_start()
         async with AsyncExitStack() as cleanup:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
