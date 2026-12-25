@@ -121,6 +121,17 @@ def changed_beyond(before: bytes, now: bytes, box: tuple[int, int, int, int] | N
     return diff.histogram()[255] >= least * diff.width * diff.height
 
 
+def changed_apart(shots: list[bytes], now: bytes, least: float = 0.002) -> bool:
+    """Whether `now` differs from the last of `shots` in more than `least` of
+    the screen, not counting spots that changed within `shots` already."""
+    small, last = [_small(s) for s in shots], _small(now)
+    if len({s.size for s in (*small, last)}) > 1:
+        return False
+    diff = ImageChops.difference(small[-1], last).point(_BEYOND_LUT)
+    diff = ImageChops.subtract(diff, _motion(small).filter(ImageFilter.MaxFilter(3)))
+    return diff.histogram()[255] >= least * diff.width * diff.height
+
+
 def changed_inside(before: bytes, now: bytes, box: tuple[int, int, int, int]) -> bool:
     """Whether text inside `box` looks different: a letter is enough, a caret
     or the ring around a field that has the keyboard is not."""
