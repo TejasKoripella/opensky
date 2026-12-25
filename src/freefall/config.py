@@ -642,6 +642,8 @@ def load_config(
         raise ConfigError("data_dir cannot be blank (check FREEFALL_DATA_DIR or the config file)")
     if not cfg.runs_dir.strip():
         raise ConfigError("runs_dir cannot be blank (check --runs-dir, FREEFALL_RUNS_DIR or the config file)")
+    # Once, here: not every user of these expands "~" itself.
+    cfg.data_dir, cfg.runs_dir = os.path.expanduser(cfg.data_dir), os.path.expanduser(cfg.runs_dir)
     # A zero-length deque silently drops every frame. A turn needs at least one.
     if not 1 <= cfg.ring_size <= sys.maxsize:
         raise ConfigError(
