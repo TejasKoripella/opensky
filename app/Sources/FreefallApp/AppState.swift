@@ -243,7 +243,8 @@ final class AppState: ObservableObject {
     /// disclosure names it, and accepting turns Live on.
     @Published var wantsLive = false
     /// Who receives data right now (with the Live model while Live is on or asked for).
-    var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
+    /// Always checks fresh Keychain presence so consent cannot rely on a stale cached false.
+    var shownRecipients: [String] { recipients(includeLive: live || wantsLive, freshKey: true) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
     var disclosureAccepted: Bool { consent.covers(shownRecipients) && !(wantsLive && liveVoiceUnasked) }
@@ -446,6 +447,8 @@ final class AppState: ObservableObject {
     var savedKeyAccounts: () -> [String] = { KeychainStore.accounts() }
     /// Is a key saved for this account (existence only); `--shot` answers without the Keychain.
     var keyIsSaved: (String) -> Bool = { AppState.keyPresence.has($0) }
+    /// Clears the key presence cache before a fresh consent check; replaced in tests.
+    var clearKeyPresence: () -> Void = { AppState.keyPresence.clear() }
     /// Remembered for a few seconds: the popover's model card asks on every redraw.
     static let keyPresence = KeyPresence(lookup: { KeychainStore.has(account: $0) })
     /// This app's own grants, read without prompting; replaced in tests.
@@ -620,7 +623,7 @@ final class AppState: ObservableObject {
         // Live on, or a new company, asks again.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients(includeLive: false, freshKey: true) })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -685,7 +688,7 @@ final class AppState: ObservableObject {
     /// Who receives data: the model's company, the Live model's (only while
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
-    func recipients(includeLive: Bool) -> [String] {
+    func recipients(includeLive: Bool, freshKey: Bool = false) -> [String] {
         let env = processEnvironment()
         var loadedConfig = false
         var cachedConfig: String? = nil
@@ -712,8 +715,11 @@ final class AppState: ObservableObject {
         } else {
             decider = Disclosure.deciderSpec(env: env, configText: configText())
         }
+        if freshKey {
+            clearKeyPresence()
+        }
         return Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
-                                     openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localURL,
+                                     openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localURL,
                                      voiceLocal: voiceStaysLocal && !includeLive, decider: decider,
                                      brainSpecs: brainReportsSpecs,
                                      baseURL: { resolveBaseURL(vendor: $0) })
@@ -1485,7 +1491,7 @@ final class AppState: ObservableObject {
         // The Live model's company must be in what the user accepted, and so
         // must sending the voice when the brain's config keeps it here; if
         // not, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)), !liveVoiceUnasked else {
+        guard consent.covers(recipients(includeLive: true, freshKey: true)), !liveVoiceUnasked else {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()
