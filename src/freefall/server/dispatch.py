@@ -427,6 +427,7 @@ class SessionBrain(Brain):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._fill_click_serial: int | None = None
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -476,6 +477,37 @@ class SessionBrain(Brain):
         s.focus_moved_t = self._focus_moved_t
         s.focus_moved_serial = s.serial
 
+    def _note_fill_click(self):
+        self._fill_click_serial = self.executor.s.serial
+
+    def _clear_fill_click(self):
+        self._fill_click_serial = None
+
+    def _ax_focus(self, *, lag: bool = True, since: int | None = None):
+        s = self.executor.s
+        if lag and getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
+        f = s.state.get("ax_focus")
+        if not isinstance(f, dict):
+            return None
+        after = _cmd_serial(f.get("after_cmd"))
+        floor = getattr(s, "focus_moved_serial", 0)
+        if since is not None:
+            floor = min(floor, since)
+        if after < floor or after > s.serial:
+            # Older than the last focus move, or naming a command this
+            # session never sent (c_999999999999): not a report to trust.
+            return None
+        role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
+        if not role:
+            return None
+        el = {"role": role[:64]}
+        if title:
+            el["title"] = title
+        if context:
+            el["dialog"] = context
+        return el
+
     def client_focus(self):
         """The focused element of the target app (the frontmost app without
         one) from the client's last client.state `ax_focus`: {role, title,
@@ -489,26 +521,10 @@ class SessionBrain(Brain):
         A report without `after_cmd` counts only before any line moved focus.
         Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
         that line ran."""
-        s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
-            return None
-        f = s.state.get("ax_focus")
-        if not isinstance(f, dict):
-            return None
-        after = _cmd_serial(f.get("after_cmd"))
-        if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
-            # Older than the last focus move, or naming a command this
-            # session never sent (c_999999999999): not a report to trust.
-            return None
-        role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
-        if not role:
-            return None
-        el = {"role": role[:64]}
-        if title:
-            el["title"] = title
-        if context:
-            el["dialog"] = context
-        return el
+        return self._ax_focus(lag=True)
+
+    def _observed_focus(self):
+        return self._ax_focus(lag=False, since=self._fill_click_serial)
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
