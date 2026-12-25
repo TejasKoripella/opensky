@@ -134,6 +134,7 @@ struct RecipientsConfigReadTests {
         state.clearKeyPresence = { cache.clear() }
 
         // Prime negative cache entry and accept disclosure without OpenAI.
+        state.consent = Disclosure.Consent(accepted: nil)
         #expect(state.recipients(includeLive: false).isEmpty)
         state.acceptDisclosure()
         #expect(state.disclosureAccepted)
@@ -171,7 +172,8 @@ struct RecipientsConfigReadTests {
         state.clearKeyPresence = { cache.clear() }
         state.showDisclosure = { disclosed = true }
 
-        // Prime negative cache for OPENAI_API_KEY and accept disclosure covering Google.
+        // Prime negative cache for OPENAI_API_KEY and accept disclosure covering Google only.
+        state.consent = Disclosure.Consent(accepted: nil)
         #expect(state.recipients(includeLive: false) == ["Google"])
         state.acceptDisclosure()
         #expect(state.disclosureAccepted)
