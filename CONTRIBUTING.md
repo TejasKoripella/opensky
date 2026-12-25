@@ -19,7 +19,7 @@ The maintainer reviews and merges every pull request.
 
 ## Set up
 
-Follow [INSTALL-MAC.md](INSTALL-MAC.md) or [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md). On a Mac, `make test-swift` runs the Mac app's tests. The Python tests are not in this repository yet, so `make test`, `make test-python` and `make ci` do not work here.
+Follow [INSTALL-MAC.md](INSTALL-MAC.md) or [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md). On a Mac, `make test-swift` runs the Mac app's tests and `make test-python` the Python ones; `make test` runs both. `make ci` does not work here: it needs parts that are not in this repository. Coding agents: read [AGENTS.md](AGENTS.md).
 
 ## Rules
 
