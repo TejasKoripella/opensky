@@ -5,7 +5,11 @@ import SwiftUI
 /// Every drawing on screen (docs/draw.md). Main thread only.
 public final class DrawingStore: ObservableObject {
     @Published public private(set) var board = DrawBoard()
+    /// The time the drawings are drawn at. It stands still while they do.
     @Published public private(set) var now: Double = 0
+    /// Where the pointer was when it last changed display: an answer without
+    /// a target is on the pointer's display.
+    @Published var pointer = Displays.pointer
     /// The drawing under the pointer (shows its close button).
     @Published public var hover: String?
     /// The user turned drawing off: new lines are refused with draw_paused.
@@ -119,18 +123,25 @@ public final class DrawingStore: ObservableObject {
         if items.contains(where: { $0.name == nil }) { onEvent?(DrawEvent(kind: .moved, byUser: false)) }
     }
 
-    /// One frame: advance the clock, drop faded drawings.
+    /// One frame: advance the clock, drop faded drawings. `board` and `now`
+    /// are published, and each publish draws every display's layer again, so
+    /// they are only touched when that gives another picture.
     func tick(_ t: Double) {
         settleMoves(at: t)
-        guard !board.items.isEmpty else { return }
-        let before = board.items.count
-        board.expire(at: t)
-        if board.items.count != before {
+        if board.items.contains(where: { $0.gone(at: t) }) {
+            board.expire(at: t)
             let ids = Set(board.items.map(\.id))
             for k in Array(elements.keys) where !ids.contains(k) { elements[k] = nil }
             for k in Array(cardFrames.keys) where !ids.contains(k) { cardFrames[k] = nil }
         }
-        now = t
+        if looksDifferent(at: t) { now = t }
+    }
+
+    /// Whether a drawing would look different at `t` than on screen: opacity
+    /// and progress are all the views take from the time. Reduce Motion is
+    /// left out, as it can be switched while a drawing is being drawn.
+    func looksDifferent(at t: Double) -> Bool {
+        board.items.contains { $0.opacity(at: t) != $0.opacity(at: now) || $0.progress(at: t) != $0.progress(at: now) }
     }
 }
 
@@ -306,6 +317,7 @@ public final class DrawOverlayController {
     /// One frame (main thread, 60 Hz).
     func step(pointer: CGPoint, now t: Double) {
         store.tick(t)
+        if bounds(for: pointer) != bounds(for: store.pointer) { store.pointer = pointer }
         let items = store.items
         let hit = items.isEmpty ? nil : DrawHitTest.hit(pointer, items: items, cards: store.cardFrames, hover: store.hover,
                                                         time: t, bounds: bounds(for:))
@@ -445,7 +457,8 @@ public final class DrawOverlayController {
     }
 }
 
-/// The panel's root: re-renders on every store change (60 Hz while drawings animate).
+/// The panel's root: re-renders on every store change (60 Hz while drawings
+/// animate, not at all while they stand still).
 struct DrawLayerView: View {
     @ObservedObject var store: DrawingStore
     let bounds: CGRect
@@ -453,7 +466,7 @@ struct DrawLayerView: View {
 
     var body: some View {
         DrawLayerContent(items: store.items.filter { touches($0) }, time: store.now, bounds: bounds, hover: store.hover,
-                         pointer: Displays.pointer,
+                         pointer: store.pointer,
                          onDismiss: { [weak store] id in store?.dismiss(id: id) },
                          onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
     }
@@ -461,7 +474,7 @@ struct DrawLayerView: View {
     func touches(_ it: DrawItem) -> Bool {
         if it.isCard {
             // A card belongs to the display of its anchor (or the pointer's, for an answer without one).
-            let p = it.spec.shape == .answer && it.spec.nums.isEmpty && it.spec.element == nil ? Displays.pointer : it.place.anchor
+            let p = it.spec.shape == .answer && it.spec.nums.isEmpty && it.spec.element == nil ? store.pointer : it.place.anchor
             return bounds.contains(p) || (OverlayGeometry.display(for: p, in: Displays.all()).map {
                 OverlayGeometry.frame(of: $0) == bounds } ?? false)
         }

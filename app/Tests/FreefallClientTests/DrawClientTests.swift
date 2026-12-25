@@ -1,3 +1,4 @@
+import Combine
 import CoreGraphics
 import Foundation
 import Testing
@@ -224,5 +225,102 @@ import Testing
         let view = DrawLayerContent(items: items, time: 2, bounds: CGRect(x: 0, y: 0, width: 600, height: 400), reduceMotion: true)
         let image = DrawShots.render(view, size: CGSize(width: 600, height: 400), scale: 1)
         #expect(image != nil && image!.width == 600)
+    }
+}
+
+/// A drawing can stay up for hours (an answer never fades), and every publish
+/// of the store draws the whole layer again.
+@MainActor @Suite struct RestingDrawingTests {
+    let left = DisplayGeometry(id: 901, x: 0, y: 0, widthPt: 800, heightPt: 600, scale: 1)
+    let right = DisplayGeometry(id: 902, x: 800, y: 0, widthPt: 800, heightPt: 600, scale: 1)
+    let corner = CGPoint(x: 5, y: 595)
+
+    func item(_ shape: DrawShape, start: Double, keep: Bool = false, drawTime: Double = 0.45) -> DrawItem {
+        let points = [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 160), CGPoint(x: 300, y: 100)]
+        return DrawItem(id: shape.rawValue, spec: DrawSpec(shape: shape, step: 1, text: "Save", keep: keep),
+                        place: DrawPlacement(rect: CGRect(x: 100, y: 100, width: 200, height: 60), points: points),
+                        start: start, drawTime: drawTime)
+    }
+
+    /// Publishes while `c` takes `seconds` of 60 Hz steps from `start`.
+    func redraws(_ c: DrawOverlayController, at p: CGPoint, from start: Double, seconds: Double) -> Int {
+        var n = 0
+        let s = c.store.objectWillChange.sink { n += 1 }
+        defer { s.cancel() }
+        for i in 1...Int(seconds * 60) { c.step(pointer: p, now: start + Double(i) / 60) }
+        return n
+    }
+
+    func controller() -> DrawOverlayController {
+        let c = DrawOverlayController()
+        c.displays = [left, right]
+        c.tracking = true  // never looks at the real windows
+        c.step(pointer: corner, now: 0)
+        return c
+    }
+
+    @Test func aDrawingThatStandsStillIsNotDrawnAgain() throws {
+        let c = controller(), t = BuddyModel.now
+        for s: DrawShape in [.answer, .box, .step, .pen, .card] { try c.store.add(item(s, start: t, keep: true)) }
+        #expect(redraws(c, at: corner, from: t, seconds: 0.3) >= 17)  // drawn on
+        _ = redraws(c, at: corner, from: t + 0.3, seconds: 0.7)
+        #expect(redraws(c, at: corner, from: t + 1, seconds: 10) == 0)
+    }
+
+    /// Every frame of a whole life has the opacity and progress of its own time.
+    @Test func everyKindStillFadesDrawsOnAndGoes() throws {
+        for shape in DrawShape.allCases where shape != .erase {
+            for drawTime in [0, 0.45, 2.0] {
+                let store = DrawingStore(), t = BuddyModel.now
+                let it = item(shape, start: t + 0.5, drawTime: drawTime)
+                try store.add(it)
+                for i in 1...(60 * 10) {
+                    let at = t + Double(i) / 60
+                    store.tick(at)
+                    #expect(store.items.isEmpty == it.gone(at: at), "\(shape)")
+                    #expect(it.opacity(at: store.now) == it.opacity(at: at) || store.items.isEmpty, "\(shape)")
+                    #expect(it.progress(at: store.now) == it.progress(at: at), "\(shape)")
+                }
+            }
+        }
+    }
+
+    /// Added after a long rest, a drawing starts at its beginning.
+    @Test func whatIsAddedAfterARestStartsAtItsBeginning() throws {
+        let c = controller(), t = BuddyModel.now
+        try c.store.add(item(.answer, start: t - 200))
+        _ = redraws(c, at: corner, from: t - 100, seconds: 5)
+        let new = item(.box, start: BuddyModel.now)
+        try c.store.add(new)
+        #expect(c.store.now >= new.start && c.store.now - new.start < 0.1)
+    }
+
+    @Test func hoverAndMovesAreDrawnAtOnce() throws {
+        let c = controller(), t = BuddyModel.now
+        var box = item(.box, start: t, keep: true)
+        box.window = 7
+        try c.store.add(box)
+        _ = redraws(c, at: corner, from: t, seconds: 1)
+        #expect(redraws(c, at: CGPoint(x: 100, y: 130), from: t + 1, seconds: 1) == 1)
+        #expect(c.store.hover == box.id)
+        #expect(redraws(c, at: corner, from: t + 2, seconds: 1) == 1)
+        var n = 0
+        let s = c.store.objectWillChange.sink { n += 1 }
+        c.store.move(window: 7, dx: 10, dy: 0, at: t + 3)
+        #expect(n == 1)
+        s.cancel()
+    }
+
+    @Test func anAnswerWithoutATargetFollowsThePointerToAnotherDisplay() throws {
+        let c = controller(), t = BuddyModel.now
+        let answer = item(.answer, start: t)
+        try c.store.add(answer)
+        _ = redraws(c, at: corner, from: t, seconds: 1)
+        let views = [left, right].map { DrawLayerView(store: c.store, bounds: OverlayGeometry.frame(of: $0), controller: c) }
+        #expect(views.map { $0.touches(answer) } == [true, false])
+        #expect(redraws(c, at: CGPoint(x: 1595, y: 595), from: t + 1, seconds: 1) == 1)
+        #expect(views.map { $0.touches(answer) } == [false, true])
+        #expect(redraws(c, at: corner, from: t + 2, seconds: 1) == 1)
+        #expect(views.map { $0.touches(answer) } == [true, false])
     }
 }
