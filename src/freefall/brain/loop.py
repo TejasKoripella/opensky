@@ -2251,8 +2251,11 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        active_app = self.notes_app()
         parts = dict(
             task=self.task,
+            platform=self.cfg.platform,
+            app=active_app,
             frame=frame,
             turn=turn,
             max_turns=self.cfg.max_turns,
@@ -2270,7 +2273,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
-            app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            app_notes=self.app_notes.for_app(active_app) if self.app_notes else None,
             names=names,
         )
         context = build_context(**parts)
