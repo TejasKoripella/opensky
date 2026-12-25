@@ -29,6 +29,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..app_notes import _while_shared
 from ..commands import Command, parse_line, quote
 from .ahead import LATE_VERBS, parse_late
 from .guess import safe_line
@@ -188,7 +189,7 @@ class PlanMemory:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
                     json.dump(data, fh, indent=1, ensure_ascii=False)
-                os.replace(tmp, self.path.with_name(name))
+                _while_shared(lambda: os.replace(tmp, self.path.with_name(name)))
             except BaseException:
                 os.unlink(tmp)
                 raise
