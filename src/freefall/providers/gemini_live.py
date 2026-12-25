@@ -16,7 +16,7 @@ import base64
 import json
 import ssl
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, AsyncIterator, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
@@ -184,13 +184,11 @@ class LiveSessionState:
     resumption_handle_at: float | None = None
     resumable: bool = False
     go_away_received: bool = False
-    go_away_time_left: str | None = None
     reconnect_count: int = 0
     interrupted_count: int = 0
     frames_sent: int = 0
     frames_dropped_rate_limit: int = 0
     audio_bytes_sent: int = 0
-    cancelled_tool_ids: list[str] = field(default_factory=list)
 
     def valid_handle(self, now: float | None = None) -> str | None:
         if not self.resumption_handle or self.resumption_handle_at is None:
@@ -497,9 +495,6 @@ class GeminiLiveSession:
             except Exception:
                 pass
 
-    def reset_cancel(self) -> None:
-        self._cancel_event.clear()
-
     def _handle_control_fields(self, msg: Mapping[str, Any]) -> None:
         update = msg.get("sessionResumptionUpdate") or msg.get("session_resumption_update")
         if isinstance(update, Mapping):
@@ -512,15 +507,6 @@ class GeminiLiveSession:
         go_away = msg.get("goAway") or msg.get("go_away")
         if isinstance(go_away, Mapping):
             self.state.go_away_received = True
-            tl = go_away.get("timeLeft") or go_away.get("time_left")
-            if tl is not None:
-                self.state.go_away_time_left = str(tl)
-
-        tool_cancel = msg.get("toolCallCancellation") or msg.get("tool_call_cancellation")
-        if isinstance(tool_cancel, Mapping):
-            ids = tool_cancel.get("ids")
-            if isinstance(ids, list):
-                self.state.cancelled_tool_ids.extend(str(i) for i in ids)
 
     async def receive_turn(self, *, timing: StreamTiming | None = None) -> AsyncIterator[str]:
         """Yield text deltas for the active model turn until complete or cancelled.
@@ -638,7 +624,6 @@ class GeminiLiveProvider:
         base_url: str = DEFAULT_BASE_URL,
         *,
         config: LiveSessionConfig | None = None,
-        persist_resumption: bool = True,
         on_audio: Callable[[bytes], None] | None = None,
         on_input_transcription: Callable[[str], None] | None = None,
         on_interrupt: Callable[[], None] | None = None,
@@ -649,7 +634,6 @@ class GeminiLiveProvider:
         self._key = api_key
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self.config = config or LiveSessionConfig()
-        self.persist_resumption = persist_resumption
         self.on_audio = on_audio
         self.on_input_transcription = on_input_transcription
         self.on_interrupt = on_interrupt
@@ -668,7 +652,6 @@ class GeminiLiveProvider:
         """Create a persistent `GeminiLiveSession` async context manager."""
         if not self._key:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
-        session_state = self.state if self.persist_resumption else LiveSessionState()
         return GeminiLiveSession(
             model=self.model,
             api_key=self._key,
@@ -677,7 +660,7 @@ class GeminiLiveProvider:
             system_instruction=system_instruction,
             tools=tools,
             max_tokens=max_tokens,
-            state=session_state,
+            state=self.state,
             on_audio=self.on_audio,
             on_input_transcription=self.on_input_transcription,
             on_interrupt=self.on_interrupt,

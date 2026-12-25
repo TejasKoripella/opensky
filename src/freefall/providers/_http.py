@@ -241,19 +241,3 @@ async def sse_json(
                     await drain(events)
                     return
 
-
-async def post_json(
-    url: str, *, headers: dict[str, str], payload: dict[str, Any], base_url: str = "", timeout: float | None = None
-) -> dict[str, Any]:
-    c = client(base_url or _origin(url))
-    resp = await c.post(url, headers=headers, json=payload, timeout=timeout or timeout_for(url))
-    if resp.status_code >= 400:
-        raise ProviderError(
-            f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}",
-            status=resp.status_code,
-            retry_after=parse_retry_after(resp.headers.get("retry-after")),
-        )
-    try:
-        return resp.json()
-    except ValueError:
-        raise ProviderError(f"{httpx.URL(url).host} sent a reply that is not valid JSON") from None
