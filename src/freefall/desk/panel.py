@@ -17,7 +17,7 @@ import threading
 import time
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -77,13 +77,11 @@ class Panel:
         root: Any,
         send: Callable[..., None],
         *,
-        shortcut: str | Sequence[str] = "Ctrl+Win",
         now: Callable[[], float] = time.monotonic,
         place: Place | None = None,
-        moved: Callable[[Place], None] = lambda place: None,
     ):
-        self.root, self.send, self.now, self.moved = root, send, now, moved
-        self.shortcut = tuple(shortcut.split("+") if isinstance(shortcut, str) else shortcut)
+        self.root, self.send, self.now = root, send, now
+        self.shortcut = ("Ctrl", "Win")
         # What the engine says.
         self.state, self.since = "starting", now()
         self.task, self.started, self.took = "", 0.0, None
@@ -262,7 +260,7 @@ class Panel:
                 if not self.running and self.state != "error":
                     self._fold_at = now + 6 + reading_s(self.note)
             case "consent":
-                self.consent = data.get("points") or [("info", data["text"])]
+                self.consent = data["points"]
                 self._back, self.view = data.get("back"), "main"
             case "setup":
                 self.setup = data["items"]
@@ -589,7 +587,6 @@ class Panel:
         base = (y1 if up else y1 - row) if self.up else (y0 + row if up else y0)
         self.home = Place(x1 if right else x0, base, right, up)
         self._keep_inside(work)
-        self.moved(self.home)
 
     def covers(self, x: float, y: float, margin: int = 6) -> bool:
         """Whether this point of the desktop is under the panel. Safe to call
@@ -810,7 +807,6 @@ class App:
         self.inbox: queue.SimpleQueue = queue.SimpleQueue()
         self.engine = self.talk = None
         self.loop = asyncio.new_event_loop()
-        self.closed = threading.Event()
         self.root = tk.Tk()
         self.root.withdraw()  # the panel has windows of its own
         self.root.title("Freefall")
@@ -829,7 +825,7 @@ class App:
 
     def ask_consent(self, cfg: Config, back: dict | None = None) -> None:
         points = consent_points(cfg)
-        self.panel.handle("consent", {"text": consent_text(cfg), "points": points, "back": back})
+        self.panel.handle("consent", {"points": points, "back": back})
 
     def begin(self) -> None:
         threading.Thread(target=self._work, name="freefall-engine", daemon=True).start()

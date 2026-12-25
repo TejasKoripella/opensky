@@ -30,17 +30,6 @@ def mix(a: RGB, b: RGB, t: float) -> RGB:
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b))  # type: ignore[return-value]
 
 
-def contrast(a: RGB, b: RGB) -> float:
-    """WCAG's contrast ratio, 1 to 21."""
-
-    def light(c: RGB) -> float:
-        v = [x / 255 / 12.92 if x <= 10 else ((x / 255 + 0.055) / 1.055) ** 2.4 for x in c]
-        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
-
-    hi, lo = sorted((light(a), light(b)), reverse=True)
-    return (hi + 0.05) / (lo + 0.05)
-
-
 # --------------------------------------------------------------------- colours
 @dataclass(frozen=True)
 class Theme:
@@ -156,8 +145,8 @@ class Type:
     half its size tall, so their tops land on a pixel and stay sharp.
     """
 
-    def __init__(self, scale: float, dark: bool, faces: tuple[str, str] | None = None):
-        self.scale, self.faces = scale, faces or first_faces()
+    def __init__(self, scale: float, dark: bool):
+        self.scale, self.faces = scale, first_faces()
         # Averaged-down letters are a little thin; more so when light on dark.
         lift = 0.80 if dark else 0.86
         self._lift = [round(255 * (i / 255) ** lift) for i in range(256)]
@@ -617,7 +606,6 @@ def drop(
     px: int,
     shade: str = "orange",
     sign_name: str = "",
-    rim: RGB | None = (255, 255, 255),
     tilt: int = 0,
     shine: int = -1,
 ) -> Image.Image:
@@ -626,7 +614,7 @@ def drop(
     n = px * OVER
     k = n / 28
     body = Image.new("L", (n, n))
-    ImageDraw.Draw(body).polygon(_teardrop(k, 0.0 if rim is None else -0.8), fill=255)
+    ImageDraw.Draw(body).polygon(_teardrop(k, -0.8), fill=255)
     tip, middle, belly = SHADES[shade]
     slope = _slope().resize((n, n), Image.Resampling.BILINEAR)
     fill = Image.composite(
@@ -648,14 +636,11 @@ def drop(
         fill.paste(
             (255, 255, 255), (round(16 * k) - size // 2, round(16 * k) - size // 2), _sign_large(sign_name, size)
         )
-    out = Image.new("RGBA", (n, n), (*(rim or middle), 0))
-    if rim is not None:
-        edge = Image.new("L", (n, n))
-        ImageDraw.Draw(edge).polygon(_teardrop(k, 0.8), fill=255)
-        out.putalpha(edge)
+    out = Image.new("RGBA", (n, n), (255, 255, 255, 0))
+    edge = Image.new("L", (n, n))
+    ImageDraw.Draw(edge).polygon(_teardrop(k, 0.8), fill=255)
+    out.putalpha(edge)
     out.paste(fill, mask=body)
-    if rim is None:
-        out.putalpha(body)
     if tilt:
         out = out.rotate(tilt, Image.Resampling.BILINEAR, center=(14 * k, 14 * k))
     return out.convert("RGBa").reduce(OVER).convert("RGBA")

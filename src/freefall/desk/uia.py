@@ -37,11 +37,10 @@ ROLES = {
     50031: "AXMenuButton",  # split button
     50035: "AXCell",  # header item
 }
-TEXT_TYPES = {50003, 50004, 50030}
 CAN_TOGGLE, TOGGLED, CAN_SELECT, SELECTED = 30041, 30086, 30036, 30079
 VALUE_PATTERN = 10002
 MAX_COMPARED = 20_000
-NAME, KIND, RECT, ENABLED, OFFSCREEN, PASSWORD, AUTOMATION_ID, HELP, KEYBOARD = (
+NAME, KIND, RECT, ENABLED, OFFSCREEN, PASSWORD, AUTOMATION_ID, HELP = (
     30005,
     30003,
     30001,
@@ -50,7 +49,6 @@ NAME, KIND, RECT, ENABLED, OFFSCREEN, PASSWORD, AUTOMATION_ID, HELP, KEYBOARD = 
     30019,
     30011,
     30013,
-    30009,
 )
 MENU_CLASS = "#32768"
 DIALOG_CLASS = "#32770"
@@ -267,6 +265,3 @@ class Reader:
     def focus(self) -> dict | None:
         """Kind and name of the control that has the keyboard."""
         return self._pool.submit(self._focus).result(timeout=1)
-
-    def close(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)

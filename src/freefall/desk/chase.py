@@ -48,7 +48,6 @@ class Chased:
     landed: int = 0
     why: str = "done"
     sent: int = 0  # one more than landed when the last press got no answer
-    error: str = ""
     times: list[float] = field(default_factory=list)  # when each press was made, seconds from the start
 
     @property
@@ -307,7 +306,6 @@ def chase(
     *,
     allowed: bool,
     pressed_at: tuple[float, float],
-    still_there: bool = False,
     apart: tuple[int, int] = (4, 4),
     double_s: float = 0.5,
     most: int = MOST,
@@ -320,17 +318,14 @@ def chase(
     `picture` shows `area`, the inside of `window`, and must come from `grab`
     (or be as exact: no JPEG, not scaled). `box`, `area` and `pressed_at`,
     where the first press went, are in the units `grab` and `press` take.
-    `still_there`: the picture was taken after the first press, of a control
-    that stays where it is. Otherwise it is from before that press, and
-    nothing is pressed until the first press shows.
 
     `press` may return False for "something else lies there": then nothing was
     pressed. `apart` and `double_s` are the system's double click."""
     out = Chased()
     start = clock()
 
-    def end(why: str, error: str = "") -> Chased:
-        out.why, out.error = why, error
+    def end(why: str) -> Chased:
+        out.why = why
         return out
 
     if not allowed:
@@ -345,13 +340,13 @@ def chase(
         if not scale or pic.shape != (area[3] * scale, area[2] * scale):
             raise ValueError("the picture does not show the area")
         look = Look(pic, ((box[0] - area[0]) * scale, (box[1] - area[1]) * scale, box[2] * scale, box[3] * scale))
-    except ValueError as exc:
-        return end("plain", str(exc))
+    except ValueError:
+        return end("plain")
     reach = (apart[0] * scale, apart[1] * scale)
     last = ((pressed_at[0] - area[0]) * scale, (pressed_at[1] - area[1]) * scale)
     # The press whose answer is awaited: where, what was there, and since when.
     where = _around(look.box, area, scale)
-    before = None if still_there else _part(pic, where, area, scale)
+    before = _part(pic, where, area, scale)
     whole = np.empty_like(pic)
     asked_at = seen = start
     ours = False  # it was made here, not the first one
@@ -378,10 +373,10 @@ def chase(
                 if out.landed >= left:
                     return end("done")
             pic = pixels(grab(*area), whole)
-        except Exception as exc:
-            return end("failed", type(exc).__name__)
+        except Exception:
+            return end("failed")
         if pic.shape != whole.shape:
-            return end("failed", "the picture changed size")
+            return end("failed")
         if out.sent >= most:
             return end("limit")
         found = look.find(pic)
@@ -405,8 +400,8 @@ def chase(
         at = clock()
         try:
             hit = press(area[0] + spot[0] // scale, area[1] + spot[1] // scale)
-        except Exception as exc:
-            return end("failed", type(exc).__name__)
+        except Exception:
+            return end("failed")
         if hit is False:
             if now - seen > GONE_S:
                 return end("gone")
