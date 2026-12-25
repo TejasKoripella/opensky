@@ -660,6 +660,12 @@ def load_config(
         raise ConfigError("fps must be more than 0 (check --fps, FREEFALL_FPS or the config file)")
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check FREEFALL_FRAMES_PER_TURN or the config file)")
+    check = str(cfg.risk_check or "mutating").strip().lower()
+    if check not in ("mutating", "off"):
+        raise ConfigError(
+            f"risk_check must be mutating or off, not {cfg.risk_check!r} (check FREEFALL_RISK_CHECK or the config file)"
+        )
+    cfg.risk_check = check
     early = str(cfg.stt_early or "auto").strip().lower()
     if early not in ("auto", "on", "off"):
         raise ConfigError(
