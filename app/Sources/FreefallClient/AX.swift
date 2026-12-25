@@ -18,7 +18,11 @@ public struct AXNode: CustomStringConvertible {
     }
 
     public func string(_ name: String) -> String? {
-        guard let v = attr(name) else { return nil }
+        attr(name).flatMap(Self.text)
+    }
+
+    /// An attribute's value as text (a number as its digits), else nil.
+    static func text(_ v: CFTypeRef) -> String? {
         if let s = v as? String { return s }
         if let n = v as? NSNumber { return n.stringValue }
         return nil
@@ -77,6 +81,10 @@ public struct AXNode: CustomStringConvertible {
     /// Frame in Quartz global points (top-left origin).
     public var frame: CGRect? {
         guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
+        return Self.rect(p, s)
+    }
+
+    static func rect(_ p: CFTypeRef, _ s: CFTypeRef) -> CGRect? {
         var point = CGPoint.zero
         var size = CGSize.zero
         guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
@@ -182,6 +190,67 @@ public struct AXNode: CustomStringConvertible {
     public var description: String {
         let name = [title, label, identifier].first(where: { !$0.isEmpty }) ?? ""
         return "\(role)\(name.isEmpty ? "" : " '\(name)'")\(value.map { " value='\($0.prefix(60))'" } ?? "")"
+    }
+}
+
+/// Reads several attributes of an element in one round trip to its app. What
+/// the batch does not answer clearly is read on its own, when it is asked
+/// for, exactly as without batching: a failed batch never reads as "no
+/// value", so no child or password field is lost to it.
+struct AXBatch {
+    /// One attribute; nil when it cannot be read.
+    var one: (AXUIElement, String) -> CFTypeRef? = { AXNode($0).attr($1) }
+    /// Several, in order, with an AXError value in place of each one that failed.
+    var many: (AXUIElement, [String]) -> (AXError, [CFTypeRef]?) = { el, names in
+        var out: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(el, names as CFArray, AXCopyMultipleAttributeOptions(), &out)
+        return (err, out as? [CFTypeRef])
+    }
+    /// Off after a batch failed or timed out: the rest of the walk reads one
+    /// by one, so an app that cannot batch costs one wasted call per walk.
+    var works = true
+
+    struct Answer {
+        let element: AXUIElement
+        let one: (AXUIElement, String) -> CFTypeRef?
+        /// What the batch settled: a value, or nil for an attribute the element does not have.
+        var got: [String: CFTypeRef?] = [:]
+
+        func attr(_ name: String) -> CFTypeRef? {
+            if let known = got[name] { return known }
+            return one(element, name)
+        }
+        func string(_ name: String) -> String? { attr(name).flatMap(AXNode.text) }
+        var children: [AXUIElement] { attr(kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+        var frame: CGRect? {
+            guard let p = attr(kAXPositionAttribute), let s = attr(kAXSizeAttribute) else { return nil }
+            return AXNode.rect(p, s)
+        }
+    }
+
+    /// Nothing read yet: each attribute is read when asked for.
+    func unread(_ el: AXUIElement) -> Answer { Answer(element: el, one: one) }
+
+    mutating func read(_ el: AXUIElement, _ names: [String]) -> Answer {
+        var answer = unread(el)
+        guard works else { return answer }
+        let (err, values) = many(el, names)
+        if err == .invalidUIElement { return answer }  // only this element is gone
+        guard err == .success, let values, values.count == names.count else {
+            works = false
+            return answer
+        }
+        for (name, v) in zip(names, values) {
+            if CFGetTypeID(v) == CFNullGetTypeID() { continue }  // unclear
+            if CFGetTypeID(v) == AXValueGetTypeID(), AXValueGetType(v as! AXValue) == .axError {
+                var why = AXError.failure
+                AXValueGetValue(v as! AXValue, .axError, &why)
+                if why == .noValue || why == .attributeUnsupported { answer.got[name] = .some(nil) }
+                continue  // any other error: read it on its own
+            }
+            answer.got[name] = v
+        }
+        return answer
     }
 }
 
