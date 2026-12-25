@@ -758,31 +758,54 @@ public final class SecureFieldMask: @unchecked Sendable {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
         let end = ProcessInfo.processInfo.systemUptime + deadline
-        func late() -> Bool { ProcessInfo.processInfo.systemUptime >= end }
-        func text(_ r: AXRead<String>) -> String { if case .value(let s) = r { return s }; return "" }
+        return scan(windows: elements(app, kAXWindowsAttribute), maxNodes: maxNodes, end: end)
+    }
+
+    static func scan(windows: [AXUIElement], maxNodes: Int, end: Double, batch: AXBatch = AXBatch(),
+                     frame: (AXUIElement) -> AXRead<CGRect> = { SecureFieldMask.frame($0) },
+                     now: () -> Double = { ProcessInfo.processInfo.systemUptime }) -> Scan {
+        func late() -> Bool { now() >= end }
+        var batch = batch
         var out = Scan(rects: [])
+        // Reads saved so far, against one read per attribute. An element's
+        // subrole and children are read along with its role only out of these
+        // savings (a batch counted as at most two reads), so a long list of
+        // siblings cannot use up the deadline before the walk gets as deep
+        // as it would have one read at a time.
+        var saved = 0.0
         // (element, role): the role is read when an element is pushed, so web
         // areas can go on top and be walked before their siblings.
-        func tagged(_ els: [AXUIElement]) -> [(AXUIElement, String)] {
-            var tagged: [(AXUIElement, String)] = []
+        func tagged(_ els: [AXUIElement]) -> [(AXBatch.Answer, String)] {
+            var tagged: [(AXBatch.Answer, String)] = []
             for el in els {
                 if late() { out.capped = true; break }
                 AXUIElementSetMessagingTimeout(el, messagingTimeout)
-                tagged.append((el, text(string(el, kAXRoleAttribute))))
+                var read = batch.unread(el)
+                if saved >= 1 {
+                    saved -= 1
+                    read = batch.read(el, [kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute])
+                }
+                tagged.append((read, read.attr(kAXRoleAttribute) as? String ?? ""))
             }
             return tagged.filter { $0.1 != "AXWebArea" } + tagged.filter { $0.1 == "AXWebArea" }
         }
-        var stack = tagged(elements(app, kAXWindowsAttribute))
+        var stack = tagged(windows)
         var seen = 0
-        while let (el, role) = stack.popLast() {
+        while var (read, role) = stack.popLast() {
             guard seen < maxNodes, !late() else { out.capped = true; break }
             seen += 1
-            if ElementContext.isSecure(role: role, subrole: text(string(el, kAXSubroleAttribute))) {
-                if case .value(let f) = frame(el), [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite),
+            if read.got.isEmpty {
+                read = batch.read(read.element, [kAXSubroleAttribute, kAXChildrenAttribute])
+                if !read.got.isEmpty { saved += 0.5 }
+            } else {
+                saved += 2
+            }
+            if ElementContext.isSecure(role: role, subrole: read.attr(kAXSubroleAttribute) as? String ?? "") {
+                if case .value(let f) = frame(read.element), [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite),
                    f.size.width > 0, f.size.height > 0 { out.rects.append(f) }
                 continue  // nothing under a password field is read
             }
-            stack += tagged(elements(el, kAXChildrenAttribute))
+            stack += tagged(read.children)
         }
         return out
     }

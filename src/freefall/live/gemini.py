@@ -22,6 +22,7 @@ from ..providers.gemini_live import (
 )
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage, resample_pcm16
+from .link import LiveConnection, reconnect_delays
 
 
 def usage_from(meta: dict[str, Any]) -> Usage:
@@ -59,6 +60,8 @@ class ResumingSession(GeminiLiveSession):
     wait until the new socket has finished setup (nothing else may be sent
     before `setupComplete`) and go out the moment it has."""
 
+    connection_class = LiveConnection
+
     def __init__(self, **kw: Any) -> None:
         super().__init__(**kw)
         self._ready = asyncio.Event()
@@ -74,7 +77,7 @@ class ResumingSession(GeminiLiveSession):
 
     async def _rotate(self) -> bool:
         self._ready.clear()
-        for delay in RECONNECT_DELAYS_S:
+        for delay in reconnect_delays(self._ws, RECONNECT_DELAYS_S):
             await asyncio.sleep(delay)
             if await super()._rotate():
                 return True
