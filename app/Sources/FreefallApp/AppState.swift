@@ -623,7 +623,7 @@ final class AppState: ObservableObject {
         // Live on, or a new company, asks again.
         consent = Disclosure.Consent.load(stored: d.stringArray(forKey: "disclosureRecipients"),
                                           legacyAccepted: d.bool(forKey: "disclosureAccepted"),
-                                          legacyRecipients: { self.recipients(includeLive: false) })
+                                          legacyRecipients: { self.recipients(includeLive: false, freshKey: true) })
         if d.object(forKey: "disclosureAccepted") != nil {
             d.set(consent.stored, forKey: "disclosureRecipients")
             d.removeObject(forKey: "disclosureAccepted")
@@ -1491,7 +1491,7 @@ final class AppState: ObservableObject {
         // The Live model's company must be in what the user accepted, and so
         // must sending the voice when the brain's config keeps it here; if
         // not, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)), !liveVoiceUnasked else {
+        guard consent.covers(recipients(includeLive: true, freshKey: true)), !liveVoiceUnasked else {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()

@@ -155,4 +155,38 @@ struct RecipientsConfigReadTests {
         #expect(!state.disclosureAccepted)
         #expect(keychainLookups > lookupsAfterAccept)
     }
+
+    @Test func setLiveUsesFreshKeyPresenceEvenWhenNegativeCacheIsWarm() {
+        let (state, _) = makeState(provider: "Local", model: "qwen2.5vl:7b")
+        state.brainReportsDecider = "local"
+        state.liveProvider = "openai"
+        var now = Date(timeIntervalSince1970: 2_000)
+        var openAISaved = false
+        var disclosed = false
+        let cache = KeyPresence(ttl: 5, now: { now }, lookup: { account in
+            account == "OPENAI_API_KEY" && openAISaved
+        })
+        state.keyIsSaved = { cache.has($0) }
+        state.clearKeyPresence = { cache.clear() }
+        state.showDisclosure = { disclosed = true }
+
+        // Prime negative cache and accept disclosure with empty recipients (Local only).
+        #expect(state.recipients(includeLive: false).isEmpty)
+        state.acceptDisclosure()
+        #expect(state.disclosureAccepted)
+
+        // External tool adds OPENAI_API_KEY while negative cache is still warm (<5s).
+        // Simulate external brain (`status == .connected`, `!brainIsRunning()`) so setLive
+        // reaches the consent guard directly without the own-brain key precheck.
+        openAISaved = true
+        now = now.addingTimeInterval(1)
+        state.status = .connected
+        #expect(state.recipients(includeLive: false).isEmpty)
+
+        state.setLive(true)
+        #expect(!state.live)
+        #expect(state.wantsLive)
+        #expect(state.needsDisclosure)
+        #expect(disclosed)
+    }
 }
