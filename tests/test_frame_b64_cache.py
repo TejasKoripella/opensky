@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import base64
+import copy
+import dataclasses
+import pickle
 import unittest
 from unittest import mock
 
@@ -56,6 +59,36 @@ class FrameB64CacheTests(unittest.TestCase):
         self.assertEqual(part2, expected_part)
         self.assertEqual(b64_val, expected)
         self.assertEqual(spy.call_count, 1)
+
+    def test_reassigning_jpeg_invalidates_cache_across_copies_and_pickle(self):
+        first_bytes = b"\xff\xd8\xff\xe0first-frame"
+        second_bytes = b"\xff\xd8\xff\xe0second-frame"
+        second_b64 = base64.b64encode(second_bytes).decode("ascii")
+
+        original = Frame(jpeg=first_bytes, width=640, height=480, t=1.0)
+        _ = original.b64()
+
+        variants = [
+            original,
+            copy.copy(original),
+            copy.deepcopy(original),
+            pickle.loads(pickle.dumps(original)),
+        ]
+        for variant in variants:
+            variant.jpeg = second_bytes
+            self.assertEqual(variant.b64(), second_b64)
+            self.assertEqual(variant.data_url(), f"data:image/jpeg;base64,{second_b64}")
+            self.assertEqual(
+                openai_responses.image_part(variant),
+                {"type": "input_image", "image_url": f"data:image/jpeg;base64,{second_b64}"},
+            )
+
+    def test_asdict_excludes_b64_cache(self):
+        frame = Frame(jpeg=b"\xff\xd8\xff\xe0asdict-frame", width=320, height=240, t=0.5)
+        _ = frame.b64()
+        d = dataclasses.asdict(frame)
+        self.assertNotIn("_b64", d)
+        self.assertNotIn("_b64_cache", d)
 
 
 if __name__ == "__main__":

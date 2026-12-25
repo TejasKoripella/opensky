@@ -49,16 +49,18 @@ class Frame:
     diff: float = 0.0  # change score vs previous kept frame (0..255)
     label: str = ""  # e.g. "screen 1 of 2 (cursor here)"
     meta: dict[str, Any] = field(default_factory=dict)
-    _b64: str | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def mime(self) -> str:
         return "image/jpeg"
 
     def b64(self) -> str:
-        if self._b64 is None:
-            self._b64 = base64.b64encode(self.jpeg).decode("ascii")
-        return self._b64
+        cached = self.__dict__.get("_b64_cache")
+        if cached is not None and cached[0] is self.jpeg:
+            return cached[1]
+        encoded = base64.b64encode(self.jpeg).decode("ascii")
+        self.__dict__["_b64_cache"] = (self.jpeg, encoded)
+        return encoded
 
     def data_url(self) -> str:
         return f"data:image/jpeg;base64,{self.b64()}"
