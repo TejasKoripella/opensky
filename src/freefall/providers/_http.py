@@ -32,9 +32,10 @@ def timeout_for(url: str) -> httpx.Timeout:
     return LOCAL_TIMEOUT if host and _is_loopback(host) else DEFAULT_TIMEOUT
 
 
-# How long an unused connection is kept for the next call (httpx: 5 s). Just
-# under the 60 s after which common load balancers close it from their side.
-KEEPALIVE_S = 55.0
+# How long an unused connection is kept for the next call (httpx: 5 s): long
+# enough for the steps of a task, and not longer, as one that died without a
+# sign costs the next call its whole read timeout.
+KEEPALIVE_S = 20.0
 LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S)
 # How long to wait for the end of a reply's body after its last event.
 DRAIN_S = 0.25

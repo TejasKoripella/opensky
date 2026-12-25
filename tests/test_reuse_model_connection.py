@@ -148,10 +148,10 @@ class ReuseTests(unittest.IsolatedAsyncioTestCase):
         async with Server(OK) as s:
             await ask(p := providers(s.url)[0])
             now = time.monotonic()
-            with mock.patch("httpcore._async.http11.time", mock.Mock(monotonic=lambda: now + 40)):
+            with mock.patch("httpcore._async.http11.time", mock.Mock(monotonic=lambda: now + 15)):
                 await ask(p)
             self.assertEqual(s.conns, 1)
-            with mock.patch("httpcore._async.http11.time", mock.Mock(monotonic=lambda: now + 120)):
+            with mock.patch("httpcore._async.http11.time", mock.Mock(monotonic=lambda: now + 40)):
                 await ask(p)
             self.assertEqual(s.conns, 2)
 
