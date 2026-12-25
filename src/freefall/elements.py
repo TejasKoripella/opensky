@@ -189,7 +189,8 @@ def parse_table(data: dict) -> ElementTable:
         out[n] = el
         if len(out) >= MAX_ELEMENTS:
             break
-    capped = len(out) >= MAX_ELEMENTS and len(els) > len(out)
+    # A client that sends about as many as it may left some out, and need not say so.
+    capped = len(out) >= MAX_ELEMENTS and len(els) > len(out) or len(els) >= MAX_WIRE_ELEMENTS - 10
     return ElementTable(table, seq, w, h, out, truncated=data.get("truncated") is True or capped)
 
 
