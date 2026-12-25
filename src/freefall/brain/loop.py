@@ -144,6 +144,9 @@ RETARGET_POLL_S = 0.05
 MOVED_TRIES = 3
 # A new screen that stands still this long without the control: it will not come.
 STILL_S = 1.0
+# How long the first read of the controls may take in all when a kept plan needs
+# it to start. Longer gains less: when that plan does not fit, all of it is lost.
+PLAN_LOOK_S = 1.0
 FOLLOW_FROM = 3  # presses left that are worth following a control by its look
 DIALOG_S = 0.8  # how long a dialog nobody planned for may stand in front of the next step
 FORM_OPEN = (
@@ -749,6 +752,7 @@ class Brain:
         # First steps the model named while the request was still being said (brain/guess.py).
         self.guessed: list[str] = []
         self._looked: ElementTable | None = None  # the last such read
+        self._plan_looked = False  # this run waited for a slow first read once
         self._look_task: asyncio.Task | None = None
         # The control the last tap pressed, and the ring's change count before it.
         self._pressed: tuple | None = None
@@ -2279,7 +2283,19 @@ class Brain:
         if ahead and self.elements is None:
             # Names for the model, and for the safety gate what a pixel click
             # lands on. The model never waits long for them.
+            asked = self.clock.now()
             seen, fresh = await self._glance(frame)
+            if turn == 1 and not fresh and not self._plan_looked and (first := self._plan_start()):
+                # A slow read costs less than asking for the same steps again.
+                self._plan_looked = True
+                read = await self._rest_of_look(PLAN_LOOK_S - (self.clock.now() - asked))
+                if self.killswitch.stopped:
+                    return 0, True
+                if read is not None and read.fits(frame.width, frame.height):
+                    seen, fresh = read, True
+                starts = fresh and pick(first.verb, first.args["name"], seen.elements.items())
+                if not starts and self.ring.changes != self._changes_at_look:
+                    return await self._turn(turn)  # the model needs the screen as it is now
             self.table = seen if fresh else None
             names = names_line(seen)
         looked_at = self.table
@@ -2648,6 +2664,30 @@ class Brain:
         )
         return planning_prompt(prompt) if ahead else prompt
 
+    def _plan_start(self) -> Command | None:
+        """The named control a kept plan for this request starts with."""
+        if self.plans is None or self.cfg.dry_run:
+            return None
+        found = self.plans.recall(self.task, self.notes_app() or "")
+        first = parse_late(found[1][0]) if found is not None else None
+        return first if isinstance(first, Command) else None
+
+    async def _rest_of_look(self, timeout: float) -> ElementTable | None:
+        """What the read `_glance` left running finds, if it ends in time. A
+        stop ends the wait and the read."""
+        look, end = self._look_task, self.clock.now() + timeout
+        try:
+            while not look.done() and not self._stopping() and (left := end - self.clock.now()) > 0:
+                await asyncio.wait([look], timeout=min(left, 0.05))
+        except asyncio.CancelledError:
+            look.cancel()
+            raise
+        if self.killswitch.stopped:
+            look.cancel()
+            await asyncio.gather(look, return_exceptions=True)
+            return None
+        return look.result() if look.done() else None
+
     def _recall(self) -> list[str] | None:
         """The lines of a plan that did this before, when its first control
         is on the screen."""
@@ -2783,12 +2823,15 @@ class Brain:
         if self.elements is not None:
             f = self.ring.newest()
             return await self.elements.wait_for(f.seq, f.width, f.height) if f is not None else None
+        t0 = self.clock.now()
         try:
             table = await self.look() if self.look is not None else None
         except Exception as exc:
             self._log("look_failed", error=type(exc).__name__)
             return None
         if table is not None:
+            if self._looked is None:
+                self._log("first_look", ms=round((self.clock.now() - t0) * 1000))
             self._looked = table
         return table
 
