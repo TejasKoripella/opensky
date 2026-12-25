@@ -4,7 +4,7 @@ Everything runs on one laptop: there is no CI. Several agents often work here at
 
 ## Tests
 
-- Mac app: `app/scripts/test.sh`. About 760 tests take about 10 seconds once built. If a run lasts minutes, a test hangs: find it (it says `started` but never `passed` or `failed`) instead of waiting or starting a second run.
+- Mac app: `app/scripts/test.sh`. About 780 tests take about 10 seconds once built. With a `.venv` in the checkout nine more run, which start the real brain and read your `~/.config/freefall/config.toml`: if only `BrainProcessTests` fails, check that file first. If a run lasts minutes, a test hangs: find it (it says `started` but never `passed` or `failed`) instead of waiting or starting a second run.
 - While you work, run one suite: `app/scripts/test.sh --filter 'WakeWordTests|HandsFreeEarTests'`. The filter also matches target names, so `ClientTests` runs all of `FreefallClientTests`.
 - Run everything once, before you open the pull request.
 - Python: `make test-python` (about 4 seconds).
