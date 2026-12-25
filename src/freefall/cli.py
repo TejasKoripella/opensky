@@ -1337,21 +1337,27 @@ def cmd_replay(args) -> int:
         return 1
     timings = []
     emit(f"replay {path}")
-    for ev in events:
+    for number, ev in enumerate(events, 1):
         kind = ev["type"]
-        if kind == "session":
-            emit(f"session: provider={ev.get('provider')} decider={ev.get('decider')} live={ev.get('live')}")
-        elif kind == "turn":
-            emit(f"[{ev['t']:7.3f}] turn {ev['turn']} frame #{ev['frame_seq']}")
-        elif kind == "turn_done":
-            for line in (ev.get("text") or "").splitlines():
-                if line.strip():
-                    emit(f"           | {line}")
-        elif kind == "timing":
-            fields = {k: ev.get(k) for k in ActionTiming.__dataclass_fields__}
-            timings.append(ActionTiming(**fields))
-        elif kind == "run_done":
-            emit(f"[{ev['t']:7.3f}] {ev['status']}: {ev.get('summary', '')}")
+        try:
+            if kind == "session":
+                emit(f"session: provider={ev.get('provider')} decider={ev.get('decider')} live={ev.get('live')}")
+            elif kind == "turn":
+                emit(f"[{ev['t']:7.3f}] turn {ev['turn']} frame #{ev['frame_seq']}")
+            elif kind == "turn_done":
+                for line in (ev.get("text") or "").splitlines():
+                    if line.strip():
+                        emit(f"           | {line}")
+            elif kind == "timing":
+                fields = {k: ev.get(k) for k in ActionTiming.__dataclass_fields__}
+                if not isinstance(fields["command"], str):
+                    raise KeyError("command")
+                timings.append(ActionTiming(**fields))
+            elif kind == "run_done":
+                emit(f"[{ev['t']:7.3f}] {ev['status']}: {ev.get('summary', '')}")
+        except (KeyError, TypeError, ValueError, AttributeError):
+            incomplete = True
+            emit(f"warning: {path}: skipped an incomplete {kind} record (event {number})", file=sys.stderr)
     if timings:
         emit("\n" + timing_table(timings))
     return 1 if incomplete else 0
