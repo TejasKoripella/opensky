@@ -19,6 +19,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from .app_notes import FILE_NAME as NOTES_FILE
 
@@ -117,7 +118,8 @@ def _tasks_problem(path: Path) -> str:
     if not path.exists():
         return ""
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        # Unescaped, "#" or "?" would end the path and "%41" would read as "A".
+        db = sqlite3.connect(f"file:{quote(str(path), safe='/:' + chr(92))}?mode=ro", uri=True)
     except sqlite3.Error as exc:
         return f"cannot be opened ({exc})"
     try:
