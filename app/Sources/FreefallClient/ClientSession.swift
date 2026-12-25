@@ -659,6 +659,10 @@ public final class ClientSession {
         voice.flush()
     }
 
+    /// How long the brain waits for an `ax.query` answer (`ax_query` in
+    /// server/session.py). It ignores a later one and asks again.
+    var axQueryLimit = 2.0
+
     func answerAX(_ q: AXQuery) {
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
@@ -667,7 +671,11 @@ public final class ClientSession {
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
         let t0 = Date()
+        let asked = ProcessInfo.processInfo.systemUptime, limit = axQueryLimit
         axWork.async { [weak self] in
+            // Queries line up behind a slow walk: one the brain has given up
+            // on is not worth another walk that delays the next one.
+            if ProcessInfo.processInfo.systemUptime - asked >= limit { return }
             let app = AXSearch.app(target: target, bound: bound)
             let (name, els) = AXSearch.elements(of: app, mapping: mapping)
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
