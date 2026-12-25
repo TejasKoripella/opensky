@@ -146,8 +146,9 @@ public final class ClientSession {
     /// Runs dry-run commands. Internal so tests can read what it recorded.
     let simulation = Executor(mode: .dryRun)
     /// Changes on every stop. A command checks it on the executor queue right
-    /// before it runs, and `halt` changes it before it waits on that queue,
-    /// so a command still queued when the user stops never posts input.
+    /// before it runs and before each event it posts, and `halt` changes it
+    /// before it releases held input, so a command queued or running when the
+    /// user stops posts nothing after that.
     private var generation: UUID {
         get { generationLock.withLock { _generation } }
         set { generationLock.withLock { _generation = newValue } }
@@ -169,6 +170,10 @@ public final class ClientSession {
     /// running, or a key or mouse button still held. Stop clears all of it.
     public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "freefall.exec")
+    /// An action is on the executor queue. After a stop it can still be in one
+    /// call that cannot be cut short (an app launch, an AX request); the next
+    /// command waits for it, so the executor runs one action at a time.
+    private(set) var executing = false
     let axWork = DispatchQueue(label: "freefall.ax")
     public private(set) var live: LiveState?
     /// Whether the app's microphone is capturing right now (push to talk
@@ -207,12 +212,13 @@ public final class ClientSession {
         return (win, owner.map { SecureFields.rects(pid: $0) } ?? [])
     }
 
-    public init(config: SessionConfig, overlay: OverlayController? = nil) {
+    /// `poster`: tests record the input here instead of posting it.
+    public init(config: SessionConfig, overlay: OverlayController? = nil, poster: EventPoster? = nil) {
         self.config = config
         confirmCountdown = config.confirmCountdown
         speakLive = config.speakLive
         self.overlay = overlay
-        executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
+        executor = Executor(mode: config.mode, targetApp: config.targetApp, poster: poster, clock: clock)
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
@@ -893,7 +899,7 @@ public final class ClientSession {
         s.frontmost_bundle = Self.reportedBundle(
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
-            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+            frontPID: front?.processIdentifier, keysPID: executing ? nil : executor.targetPID(at: nil))
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.
@@ -1232,6 +1238,7 @@ public final class ClientSession {
     /// Run queued commands one at a time; acknowledge each.
     func pump() {
         guard inFlight == nil, !queue.isEmpty else { return }
+        guard !executing else { busy = true; return }  // `perform` calls again
         let cmd = queue.removeFirst()
         inFlight = cmd
         busy = true
@@ -1300,19 +1307,30 @@ public final class ClientSession {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             o.model.fly(to: CGPoint(x: g.x, y: g.y))
         }
+        perform(on: backend, ticket: ticket) {
+            backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true)
+        } then: { [weak self] out in
+            self?.finish(cmd, out)
+        }
+    }
+
+    /// Runs one action on the executor's queue, then `then` on main, unless
+    /// the user stopped it meanwhile.
+    private func perform(on backend: Executor, ticket: UUID, _ action: @escaping () -> ExecOutcome,
+                         then: @escaping (ExecOutcome) -> Void) {
+        executing = true
         work.async { [weak self] in
+            guard let self else { return }
             // Stopped while this waited on the queue: post nothing.
-            guard let self, self.generation == ticket else { return }
-            let out = backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true)
+            let out = self.generation != ticket ? nil
+                : backend.run(until: { [weak self] in self?.generation != ticket }, action)
             DispatchQueue.main.async {
-                guard self.generation == ticket else { return }
-                self.finish(cmd, out)
+                self.executing = false
+                if let out, self.generation == ticket { then(out) } else { self.pump() }
             }
         }
     }
 
-    /// What the brain gets for one command: `error` and `observed` only,
-    /// never `localNote`.
     /// `press #N` and friends: resolve N in the table the brain named, then
     /// re-read and act on the executor's queue (never on the main thread).
     func runElement(_ cmd: WireCommand, _ command: Command, backend: Executor, ticket: UUID) {
@@ -1325,23 +1343,22 @@ public final class ClientSession {
         if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
             o.model.fly(to: CGPoint(x: c.x, y: c.y))
         }
-        work.async { [weak self] in
-            // Stopped while this waited on the queue: post nothing.
-            guard let self, self.generation == ticket else { return }
-            let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
-            DispatchQueue.main.async {
-                guard self.generation == ticket else { return }
-                if out.ok, case .draw(let d) = command, let area = out.area {
-                    self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
-                    return
-                }
-                if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
-                self.finish(cmd, out)
+        perform(on: backend, ticket: ticket) {
+            backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+                                   axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+        } then: { [weak self] out in
+            guard let self else { return }
+            if out.ok, case .draw(let d) = command, let area = out.area {
+                self.runDraw(cmd, d, mapping: mapping, element: (entry.ref, area), ticket: ticket)
+                return
             }
+            if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
+            self.finish(cmd, out)
         }
     }
 
+    /// What the brain gets for one command: `error` and `observed` only,
+    /// never `localNote`.
     func commandResult(_ cmd: WireCommand, _ out: ExecOutcome) -> CommandResult {
         var obs = out.observedJSON
         if case .object(var o) = obs, !out.planned.isEmpty, config.mode == .dryRun {
@@ -1408,10 +1425,11 @@ public final class ClientSession {
         inFlight = nil
         busy = false
         generation = UUID()
-        let released = work.sync {
-            simulation.releaseAll()
-            return executor.releaseAll()
-        }
+        // Not on `work`: a slow action there (an app launch takes up to 5 s)
+        // held the main thread, and the nack below, until it ended. The new
+        // generation keeps it from pressing anything after this.
+        simulation.releaseAll()
+        let released = executor.releaseAll()
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
             if scope == .userInput { takeoverPending = true }
@@ -1423,10 +1441,10 @@ public final class ClientSession {
     /// Release held keys and buttons if the process dies with them down.
     func installCrashRelease() {
         ClientSession.current = self
-        atexit { ClientSession.current?.executor.releaseAll() }
+        atexit { ClientSession.current?.executor.releaseAtExit() }
         for sig in [SIGINT, SIGTERM, SIGHUP] {
             signal(sig) { s in
-                ClientSession.current?.executor.releaseAll()
+                ClientSession.current?.executor.releaseAtExit()
                 signal(s, SIG_DFL)
                 raise(s)
             }
