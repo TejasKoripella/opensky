@@ -50,9 +50,6 @@ class Model:
     context: int = 0
     tested: bool = False
 
-    def drives_freefall(self) -> bool:
-        return self.vision and self.tools
-
 
 @dataclass
 class Catalog:

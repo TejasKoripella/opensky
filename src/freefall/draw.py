@@ -541,11 +541,6 @@ def is_legacy(cmd) -> bool:
     return keys is not None and set(cmd.args) <= keys
 
 
-def text_of(cmd) -> str:
-    """The words a draw line shows (labels, cards, answers), for history and logs."""
-    return cmd.args.get("text") or cmd.args.get("label") or ""
-
-
 # ------------------------------------------------------------------ limits
 @dataclass
 class DrawBudget:

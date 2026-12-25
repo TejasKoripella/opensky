@@ -60,7 +60,7 @@ class Capturer:
         t1 = time.monotonic()
         self.stats["grabs"] += 1
         self.stats["grab_ms"] = round((t1 - t0) * 1000, 1)
-        keep, changed, score = self.gate.check(img, t)
+        keep, changed, _ = self.gate.check(img, t)
         if not keep:
             # The screen still matches the newest kept frame: record that so the
             # observation clock measures real staleness, not gate hold time.
@@ -83,7 +83,6 @@ class Capturer:
             t=t,
             display=self.display,
             changed=changed,
-            diff=round(score, 2),
             meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name},
         )
         self.ring.push(frame)

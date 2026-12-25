@@ -37,10 +37,7 @@ _REPORT_MIN_WIDTH = 24
 def report_width() -> int:
     """How wide to print: COLUMNS when the shell sets it, the terminal's own
     width when it has one, 80 when there is nothing to ask (a pipe, a log)."""
-    try:
-        columns = shutil.get_terminal_size((80, 24)).columns
-    except (OSError, ValueError):
-        columns = 80
+    columns = shutil.get_terminal_size((80, 24)).columns
     return max(_REPORT_MIN_WIDTH, columns)
 
 
@@ -800,7 +797,6 @@ def cmd_doctor(args) -> int:
         "vercel",
         "openai-compatible",
         "typesafe",
-        "deepgram",
     ):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"

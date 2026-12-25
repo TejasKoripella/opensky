@@ -16,10 +16,9 @@ screenshot does not show reaches a model through the table.
 from __future__ import annotations
 
 import asyncio
-import time
 import unicodedata
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from .commands import element_name, element_role, quote
@@ -96,7 +95,6 @@ class ElementTable:
     height: int
     elements: dict[int, dict]
     truncated: bool = False
-    t: float = field(default_factory=time.monotonic)
 
     def get(self, n: int) -> dict | None:
         return self.elements.get(n)
@@ -226,9 +224,6 @@ class ElementStore:
                 self._changed.set()
             return
         self.put(parse_table(data))
-
-    def clear(self) -> None:
-        self.latest = None
 
     def for_frame(self, width: int, height: int) -> ElementTable | None:
         t = self.latest

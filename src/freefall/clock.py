@@ -21,24 +21,18 @@ from __future__ import annotations
 import time
 from dataclasses import asdict, dataclass, field
 
-CLOCKS = ("observation", "transport", "inference", "dispatch", "app_response", "feedback")
-
 
 class SessionClock:
     """Seconds since session start on the monotonic clock."""
 
     def __init__(self) -> None:
         self.t0_mono = time.monotonic()
-        self.t0_wall = time.time()
 
     def now(self) -> float:
         return time.monotonic() - self.t0_mono
 
     def from_mono(self, mono: float) -> float:
         return mono - self.t0_mono
-
-    def wall(self, t: float) -> float:
-        return self.t0_wall + t
 
 
 def ms(a: float | None, b: float | None) -> float | None:

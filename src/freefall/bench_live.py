@@ -640,7 +640,7 @@ async def bench_live(args, cfg: Config) -> int:
         if not p.exists():
             print(f"missing {p}: build with `FREEFALL_CONFIG=debug app/scripts/bundle.sh`")
             return 2
-    clients = [c.strip() for c in getattr(args, "clients", "headless").split(",") if c.strip()]
+    clients = [c.strip() for c in args.clients.split(",") if c.strip()]
     if unknown := [c for c in clients if c not in CLIENTS]:
         print(f"unknown client {unknown[0]!r} for --clients ({', '.join(CLIENTS)})")
         return 2

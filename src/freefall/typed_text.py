@@ -84,10 +84,10 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-def placeholder(value: str, kind: str | None = None) -> str:
+def placeholder(value: str) -> str:
     """`[typed 12 chars: text]`: what is kept of a typed value."""
     n = len(value)
-    return f"[typed {n} char{'' if n == 1 else 's'}: {kind or _known_kind(value)}]"
+    return f"[typed {n} char{'' if n == 1 else 's'}: {_known_kind(value)}]"
 
 
 def _known_kind(value: str) -> str:
@@ -110,14 +110,6 @@ def remember(value: Any, kind: str = "text") -> None:
         _values[value] = kind
         while len(_values) > MAX_VALUES:
             _values.popitem(last=False)
-        _pattern = None
-
-
-def forget_all() -> None:
-    """Drop every remembered value (tests)."""
-    global _pattern
-    with _lock:
-        _values.clear()
         _pattern = None
 
 
@@ -179,13 +171,13 @@ def scrub_console() -> None:
             setattr(sys, name, ScrubbedStream(stream))
 
 
-def scrub_obj(obj: Any, keep: frozenset[str] = frozenset()) -> Any:
+def scrub_obj(obj: Any) -> Any:
     """`scrub` on every string in nested dicts, lists and tuples. Dict keys
-    and the values of the keys in `keep` stay as they are."""
+    stay as they are."""
     if isinstance(obj, str):
         return scrub(obj)
     if isinstance(obj, dict):
-        return {k: (v if k in keep else scrub_obj(v)) for k, v in obj.items()}
+        return {k: scrub_obj(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [scrub_obj(v) for v in obj]
     return obj

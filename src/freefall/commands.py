@@ -203,9 +203,6 @@ class Command:
     # converted from the model's grid). Shown back to that model.
     source: str | None = None
 
-    def summary(self) -> str:
-        return self.raw
-
     @property
     def as_written(self) -> str:
         return self.source or self.raw
@@ -689,13 +686,6 @@ class LineParser:
             return []
         self.count += 1
         return [p]
-
-
-def parse_all(
-    text: str, *, width: int | None = None, height: int | None = None, space: str = PIXELS, elements=None
-) -> list[Parsed]:
-    p = LineParser(width=width, height=height, space=space, elements=elements)
-    return p.feed(text) + p.flush()
 
 
 def coordinate_space(provider, override: str | None = None) -> str:
