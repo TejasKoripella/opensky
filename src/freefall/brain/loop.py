@@ -326,7 +326,7 @@ def _clear_of(cmd: Command, table: ElementTable, area: tuple[float, float, float
         el = pick(cmd.verb, a["name"], table.elements.items()).el
     else:
         el = a.get("element") if cmd.verb in ELEMENT_VERBS else None
-    return el is not None and not _overlaps(el, area)
+    return el is not None and el.get("role") != WORD_ROLE and not _overlaps(el, area)
 
 
 def sends_keys(cmd: Command) -> bool:
@@ -3128,12 +3128,15 @@ class Brain:
             return False
         box, frame = (x, y, w, h), shots[-1]
         area = (x - 24, y - 24, x + w + 24, y + h + 24)  # and the edge changed_beyond leaves out with it
+        before = _controls(table, area)
+        if not before:
+            return False
 
         def same(now: ElementTable | None, f: Frame) -> bool:
             return (
                 now is not None
                 and not now.truncated
-                and _controls(now, area) == _controls(table, area)
+                and _controls(now, area) == before
                 and f.meta.get("windows") == frame.meta.get("windows")
                 and not changed_beyond(frame.jpeg, f.jpeg, box)
             )

@@ -237,6 +237,13 @@ class ReplyBesideVideo(unittest.TestCase):
         self.dropped(before=lambda s: setattr(s, "controls", []))
         self.dropped(tables="read", before=lambda s: setattr(s, "controls", []))
 
+    def test_word_elements_are_not_counted_as_controls(self):
+        word = {**NEXT, "role": "word"}
+        # OCR words alone leave _controls() empty, so nothing was compared.
+        self.dropped(before=lambda s: setattr(s, "controls", [word]))
+        # Even alongside real controls, a word target is not tracked by _controls().
+        self.dropped(reply='tap "Next"\n', before=lambda s: setattr(s, "controls", [word, PLAY]))
+
     def test_something_else_that_starts_to_move(self):
         self.dropped(happens=lambda s: setattr(s, "spinner", (300, 200, 420, 290)))
 
