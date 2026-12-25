@@ -50,5 +50,14 @@ jobs:
             exit 1
           fi
 
-      - name: Swift tests
-        run: app/scripts/test.sh --no-parallel
+      - name: Build Swift tests
+        run: swift build --package-path app --build-tests
+
+      - name: Run FreefallCoreTests
+        run: app/scripts/test.sh --skip-build --filter FreefallCoreTests
+
+      - name: Run FreefallClientTests
+        run: app/scripts/test.sh --skip-build --filter FreefallClientTests
+
+      - name: Run FreefallAppTests
+        run: app/scripts/test.sh --skip-build --filter FreefallAppTests
