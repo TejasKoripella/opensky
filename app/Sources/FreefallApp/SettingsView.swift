@@ -2,6 +2,18 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
+private struct MicrophoneLevel: View {
+    @ObservedObject var model: BuddyModel
+
+    var body: some View {
+        LabeledContent("Input level") {
+            ProgressView(value: model.micLevel)
+                .tint(P.canopy).frame(width: 140)
+                .accessibilityLabel("Microphone input level")
+        }
+    }
+}
+
 /// Settings: 700 x 520, sidebar + grouped forms.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
@@ -366,8 +378,18 @@ struct SettingsView: View {
                         Text("Not connected (system default)").tag(uid)
                     }
                 }
+                if state.listening || state.live || state.earOpen {
+                    MicrophoneLevel(model: state.overlay.model)
+                }
+                Toggle(isOn: $state.companion.boostQuietSpeech) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Boost quiet speech")
+                        Text("Raises soft voices in all microphone modes. Turn it off if it picks up room noise.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone opens while you hold the talk keys, and stays open while Live is on. A chosen microphone that is unplugged falls back to the system default.")
+                Text("The microphone stays open in Hands-free and Live. Otherwise it opens while you hold the talk keys. If you unplug the selected microphone, the system default takes over.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {

@@ -25,8 +25,8 @@ Allow these for **Freefall**, in System Settings > Privacy & Security:
 |---|---|
 | Screen & System Audio Recording | To see the screen. Choose **Quit & Reopen** afterwards. |
 | Accessibility | To click and type, to find buttons by name, to hide password fields, and to stop when you touch the mouse or press Esc twice. |
-| Microphone | To hear you, only while you hold the talk keys. |
-| Speech Recognition | Asked only if the speech model here fails. Apple's then does it on this Mac. |
+| Microphone | To hear you while you hold the talk keys or have Hands-free or Live on. |
+| Speech Recognition | Apple recognizes Hands-free commands on this Mac. It also handles push to talk if the selected speech model fails. |
 
 If macOS asks about Input Monitoring, that is for noticing your own mouse and keys.
 
@@ -38,7 +38,11 @@ Hold **Control + Space**, say *open Notes and make a new note*, and let go. If F
 
 While you still talk, your words so far and a picture of the screen go to the model, so the first step is ready when you let go. To turn that off, set `guess_first = false` (see Settings below).
 
-**Hands-free:** turn it on in the panel, then say "Skydive, open Notes". Or say "Skydive", wait for the sound, and ask. "Skydive, stop" stops it. It works with your ChatGPT plan. The microphone stays open while it is on, but your Mac does the listening and sends only your request, as text. Anyone in the room can use it, so turn it off when you do not need it.
+Turn on **Hands-free** in the panel, then say “Skydive, open Notes”. You can also say “Skydive”, wait for the sound, and ask within eight seconds. Say “Skydive, stop” to stop a task. While Freefall is working, “stop” alone works too. Press **Esc twice** if it misses you.
+
+Hands-free works with your ChatGPT plan. The mic stays open and your Mac recognizes speech locally. Only the request text goes to the planner along with the screen you share. Anyone in the room can use the wake word, so turn Hands-free off when you finish.
+
+If Freefall misses quiet words, open **Settings > Voice** while Hands-free is listening. Check the microphone and input level, then try **Boost quiet speech**. The boost is off by default and can also raise room noise. Try “Skydive, go to Downloads” or “Skydive, switch to Safari” in Dry-run to test recognition without opening anything.
 
 **Live** (talk while it watches) is separate: it needs a Gemini or OpenAI API key, saved in Settings > Models. A ChatGPT plan does not cover it, and the company may charge for it. It sends your voice to that company, and asks you first.
 

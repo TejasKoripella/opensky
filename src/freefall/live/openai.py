@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import ssl
+from contextlib import suppress
 from typing import Any, AsyncIterator, Sequence
 from urllib.parse import urlencode
 
@@ -24,6 +25,11 @@ from ..config import ws_proxy
 from ..providers.base import ProviderError
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage
+
+
+# After the user stops talking the server starts the reply itself. If none has
+# begun this long after, a waiting tool result asks for one.
+AUTO_REPLY_WAIT_S = 2.0
 
 
 def usage_from(u: dict[str, Any]) -> Usage:
@@ -82,6 +88,20 @@ class OpenAIRealtimeBackend:
         self.frames_sent = 0
         self.reconnects = 0
         self._last_audio = 0
+        self._reset_replies()
+
+    def _reset_replies(self) -> None:
+        # Only one reply can run at a time, and the server rejects
+        # `response.create` while one does. A tool often finishes before the
+        # reply that called it is done, so what still needs an answer waits
+        # here until the server is free.
+        self._owed: set[str] = set()  # call ids (or "text") the model has not answered
+        self._acked: set[str] = set()  # the owed ones the server has in the conversation
+        self._replying = False
+        self._user_speaking = False
+        self._auto_reply = False  # the user stopped talking: the server starts a reply
+        self._auto_timer: asyncio.Task | None = None
+        self._creates = 0
 
     def url(self) -> str:
         return self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
@@ -121,6 +141,7 @@ class OpenAIRealtimeBackend:
             proxy=ws_proxy(url),
         )
         self._ws = await self._cm.__aenter__()
+        self._reset_replies()
         await self._send(self.session_update(system, tools))
         self._images.clear()
         self._crops_since_full = 0
@@ -177,7 +198,7 @@ class OpenAIRealtimeBackend:
                 "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
             }
         )
-        await self._send({"type": "response.create"})
+        await self._ask_reply("text")
 
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         await self._send(
@@ -186,7 +207,72 @@ class OpenAIRealtimeBackend:
                 "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result)},
             }
         )
-        await self._send({"type": "response.create"})
+        await self._ask_reply(call_id)
+
+    async def _ask_reply(self, owed: str) -> None:
+        self._acked.discard(owed)
+        self._owed.add(owed)
+        await self._create_reply()
+
+    async def _create_reply(self) -> None:
+        """Ask for the reply that is owed, once nothing else is replying."""
+        if not self._owed or self._replying or self._user_speaking or self._auto_reply:
+            return
+        owed, self._owed = self._owed, set()
+        self._acked.clear()
+        self._replying = True
+        self._creates += 1
+        try:
+            await self._send({"type": "response.create", "event_id": f"reply_{self._creates}"})
+        except BaseException:
+            self._owed |= owed
+            self._replying = False
+            raise
+
+    async def _auto_reply_missing(self) -> None:
+        await asyncio.sleep(AUTO_REPLY_WAIT_S)
+        self._auto_reply = False
+        with suppress(ConnectionClosed, ProviderError):
+            await self._create_reply()
+
+    def _expect_auto_reply(self, on: bool) -> None:
+        self._auto_reply = on
+        timer, self._auto_timer = self._auto_timer, None
+        if timer is not None:
+            timer.cancel()
+        if on:
+            self._auto_timer = asyncio.create_task(self._auto_reply_missing())
+
+    async def _track_replies(self, kind: str, ev: dict) -> None:
+        """Follow the server's replies, and send the owed one when it is free."""
+        if kind == "input_audio_buffer.speech_started":
+            self._user_speaking = True
+            self._expect_auto_reply(False)
+        elif kind == "input_audio_buffer.speech_stopped":
+            self._user_speaking = False
+            self._expect_auto_reply(True)
+        elif kind in ("conversation.item.added", "conversation.item.created"):
+            call_id = (ev.get("item") or {}).get("call_id")
+            if call_id in self._owed:
+                self._acked.add(call_id)
+        elif kind == "response.created":
+            self._replying = True
+            self._expect_auto_reply(False)
+            self._owed -= self._acked  # already in the conversation this reply reads
+            self._acked.clear()
+        elif kind == "response.done":
+            self._replying = False
+        elif kind == "error":
+            err = ev.get("error") or {}
+            if err.get("code") == "conversation_already_has_active_response":
+                self._replying = True
+                self._owed.add("retry")
+            elif str(err.get("event_id") or "").startswith("reply_"):
+                self._replying = False  # refused for another reason: not asked again
+        else:
+            return
+        with suppress(ConnectionClosed, ProviderError):  # recv reports a closed socket
+            await self._create_reply()
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         while True:
@@ -197,16 +283,18 @@ class OpenAIRealtimeBackend:
                 yield LiveEvent("closed")
                 return
             kind = ev.get("type", "")
+            await self._track_replies(kind, ev)
+            item = str(ev.get("item_id") or "")
             if kind in ("response.output_text.delta", "response.output_audio_transcript.delta"):
                 yield LiveEvent("transcript_out", text=ev.get("delta", ""))
             elif kind == "response.output_audio.delta":
                 yield LiveEvent("audio_out", audio=base64.b64decode(ev.get("delta", "")))
             elif kind == "conversation.item.input_audio_transcription.delta":
-                yield LiveEvent("transcript_in", text=ev.get("delta", ""))
+                yield LiveEvent("transcript_in", text=ev.get("delta", ""), utterance=item)
             elif kind == "conversation.item.input_audio_transcription.completed":
-                yield LiveEvent("transcript_in", text=ev.get("transcript", ""), final=True)
+                yield LiveEvent("transcript_in", text=ev.get("transcript", ""), final=True, utterance=item)
             elif kind == "input_audio_buffer.speech_started":
-                yield LiveEvent("activity", active=True)
+                yield LiveEvent("activity", active=True, utterance=item)
             elif kind == "input_audio_buffer.speech_stopped":
                 yield LiveEvent("activity", active=False)
             elif kind == self.function_call_event:
@@ -232,6 +320,7 @@ class OpenAIRealtimeBackend:
                 yield LiveEvent("error", text=str(err.get("code") or err.get("message") or "error"))
 
     async def close(self) -> None:
+        self._expect_auto_reply(False)
         cm, self._cm, self._ws = self._cm, None, None
         if cm is not None:
             try:

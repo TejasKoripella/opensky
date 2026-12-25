@@ -20,6 +20,7 @@ import Testing
         #expect(s.talk.display == "⌃Space")
         #expect(s.stop == nil)  // Esc twice only
         #expect(s.microphoneUID == nil)  // system default
+        #expect(!s.boostQuietSpeech)
         #expect(s.memoryEnabled)
     }
 
@@ -29,6 +30,7 @@ import Testing
         s.talk = Shortcut("option+cmd+k")!
         s.stop = Shortcut("control+option+cmd+.")!
         s.microphoneUID = "BuiltInMicrophoneDevice"
+        s.boostQuietSpeech = true
         s.memoryEnabled = false
         s.save(to: d)
         let back = CompanionSettings.load(from: d)
@@ -47,6 +49,7 @@ import Testing
         let s = CompanionSettings.load(from: d)
         #expect(s.talk == .defaultTalk)
         #expect(s.stop == nil)
+        #expect(!s.boostQuietSpeech)
         #expect(!s.memoryEnabled)
         // A missing field keeps its default.
         d.set(Data(#"{"microphoneUID":"USB-1"}"#.utf8), forKey: CompanionSettings.defaultsKey)

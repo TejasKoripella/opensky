@@ -13,6 +13,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     public var open: Shortcut? = Shortcut.defaultOpen
     /// Core Audio device UID of the chosen microphone; nil = system default.
     public var microphoneUID: String?
+    public var boostQuietSpeech = false
     /// Remember recent tasks and stated preferences (~/.freefall/memory.json).
     public var memoryEnabled = true
 
@@ -51,7 +52,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
     }
 
-    enum CodingKeys: String, CodingKey { case talk, stop, open, microphoneUID, memoryEnabled }
+    enum CodingKeys: String, CodingKey { case talk, stop, open, microphoneUID, boostQuietSpeech, memoryEnabled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +62,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         // an explicit "none" (null) stays none.
         open = c.contains(.open) ? (try? c.decodeIfPresent(Shortcut.self, forKey: .open)) ?? nil : Shortcut.defaultOpen
         microphoneUID = try? c.decodeIfPresent(String.self, forKey: .microphoneUID)
+        boostQuietSpeech = (try? c.decode(Bool.self, forKey: .boostQuietSpeech)) ?? false
         memoryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .memoryEnabled)) ?? true
         // A saved shortcut that became unsafe (rules tightened) falls back.
         if !ShortcutRules.allowed(talk) { talk = Shortcut.defaultTalk }
@@ -74,6 +76,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         try c.encodeIfPresent(stop, forKey: .stop)
         try c.encode(open, forKey: .open)  // null when turned off, so it is not reset to the default
         try c.encodeIfPresent(microphoneUID, forKey: .microphoneUID)
+        try c.encode(boostQuietSpeech, forKey: .boostQuietSpeech)
         try c.encode(memoryEnabled, forKey: .memoryEnabled)
     }
 }

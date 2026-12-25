@@ -59,7 +59,7 @@ import Testing
         #expect(out.count == 1)
         #expect(abs((out.first?.start ?? 0) - 3) < 0.05)
         let length = Double(out.first?.pcm.count ?? 0) / 48_000
-        #expect(length > 2.1 && length < 2.3)  // 0.4 run-up + 1 + 0.8 quiet
+        #expect(abs(length - 1.96) < 0.01)  // 0.4 run-up + 1 + 0.56 quiet
         #expect(!c.speaking)
     }
 
@@ -82,10 +82,27 @@ import Testing
     @Test func aFanBecomesTheRoom() {
         var c = UtteranceCutter()
         _ = run(&c, 0.001, seconds: 1)
-        _ = run(&c, 0.03, seconds: 25)  // a loud fan starts
+        #expect(run(&c, 0.03, seconds: 1.6).isEmpty)  // no transcription for a steady fan
         #expect(!c.speaking)
         #expect(run(&c, 0.3, seconds: 1).isEmpty)
         #expect(run(&c, 0.03, seconds: 1).count == 1)  // speech over the fan still ends
+    }
+
+    @Test func softShortWordsAndTheNextRequestAreKept() {
+        var c = UtteranceCutter()
+        _ = run(&c, 0, seconds: 0.5)
+        for _ in 0..<2 {
+            #expect(run(&c, 0.003, seconds: 0.2).isEmpty) // about -53.5 dBFS
+            #expect(run(&c, 0, seconds: 0.52).isEmpty)
+            #expect(run(&c, 0, seconds: 0.04).count == 1)
+        }
+    }
+
+    @Test func aNewFanAfterSpeechDoesNotSwallowTheCommand() {
+        var c = UtteranceCutter()
+        _ = run(&c, 0.3, seconds: 0.6)
+        #expect(run(&c, 0.03, seconds: 1.6).count == 1)
+        #expect(!c.speaking)
     }
 
     @Test func silenceKeepsNoAudio() {

@@ -3,7 +3,7 @@ import FreefallCore
 import Testing
 @testable import FreefallClient
 
-private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
+private final class FakeEarRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     var answers: [Result<String, Error>] = []
     var calls = 0
     func supportsOnDevice(_ locale: Locale) -> Bool { true }
@@ -36,7 +36,7 @@ private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable 
     }
 
     @Test func onlyTheWakeWordStartsARequest() async {
-        let r = FakeWakeRecognizer()
+        let r = FakeEarRecognizer()
         r.answers = [.success("open Notes"), .success("Skydive open Notes"), .success("Skydive"), .success("scroll down"),
                      .success("Skydive stop")]
         let ear = HandsFreeEar(recognizer: r)
@@ -49,8 +49,21 @@ private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable 
         #expect(got == [.run("open Notes"), .waitForRequest, .run("scroll down"), .stop])
     }
 
+    @Test func bareStopOnlyInterruptsAnActiveTask() async {
+        let r = FakeEarRecognizer()
+        r.answers = [.success("stop"), .success("stop the timer"), .success("open Notes"), .success("Stop now!")]
+        let ear = HandsFreeEar(recognizer: r)
+        var got: [WakeGate.Action] = []
+        ear.onAction = { got.append($0) }
+        await say(ear)
+        #expect(got.isEmpty)
+        ear.allowBareStop = { true }
+        for _ in 0..<3 { await say(ear) }
+        #expect(got == [.stop])
+    }
+
     @Test func theWindowClosesWithoutARequest() async {
-        let r = FakeWakeRecognizer()
+        let r = FakeEarRecognizer()
         r.answers = [.success("Skydive"), .success("open Notes")]
         let ear = HandsFreeEar(recognizer: r)
         var got: [WakeGate.Action] = []
@@ -66,7 +79,7 @@ private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable 
     }
 
     @Test func noiseIsNotAFailureButABrokenRecognizerIs() async {
-        let r = FakeWakeRecognizer()
+        let r = FakeEarRecognizer()
         r.answers = Array(repeating: .failure(OnDeviceSpeechError.nothingHeard), count: 6)
         let ear = HandsFreeEar(recognizer: r)
         var broken = 0
@@ -80,7 +93,7 @@ private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable 
     }
 
     @Test func aResetForgetsTheAnswerOnItsWay() async {
-        let r = FakeWakeRecognizer()
+        let r = FakeEarRecognizer()
         r.answers = [.success("Skydive open Notes")]
         let ear = HandsFreeEar(recognizer: r)
         var got: [WakeGate.Action] = []

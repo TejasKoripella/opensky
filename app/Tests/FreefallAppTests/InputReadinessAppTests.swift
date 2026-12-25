@@ -11,6 +11,7 @@ private final class CountingMic: MicrophoneStreaming {
     var onChunk: ((Data) -> Void)?
     var onLevel: ((Double) -> Void)?
     var deviceID: UInt32?
+    var boostQuietSpeech = false
     private(set) var starts = 0
     func start() throws { starts += 1 }
     func stop() {}
@@ -80,6 +81,16 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     s.ask("scroll down")
     #expect(s.pendingText.isEmpty)
     #expect(s.answer?.contains("is off for Freefall, so no screen is sent") == true)
+}
+
+@MainActor @Test func liveWithDeniedMicrophoneExplainsTheMissingPermission() {
+    let mic = CountingMic()
+    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .denied), mic: mic)
+    s.speechModel = ""
+    s.setLive(true)
+    #expect(!s.live && mic.starts == 0)
+    #expect(s.answer?.contains("the microphone is off for Freefall") == true)
+    #expect(recorded().last?.microphone == .denied)
 }
 
 @MainActor @Test func talkShortcutWithTheMicrophoneOffDoesNotShowListening() {
