@@ -14,8 +14,9 @@ from freefall.brain.ahead import screen_of
 from freefall.brain.loop import Brain, BrainConfig
 from freefall.capture.ring import FrameRing
 from freefall.clock import SessionClock
+from freefall.decide.local import LocalDecider
 from freefall.elements import ElementStore, parse_table
-from freefall.safety.gate import SafetyGate
+from freefall.safety.gate import SafetyGate, Verdict
 from freefall.safety.killswitch import KillSwitch
 from freefall.types import DisplayGeometry, Frame
 
@@ -36,6 +37,7 @@ class Screen:
         self.video, self.drawn, self.scrolled = VIDEO, [], 0
         self.controls, self.windows, self.tick = [NEXT, PLAY, CLOCK, NAME], 1, 0
         self.spinner, self.cut_off, self.behind = None, False, 0  # behind: how many pictures older the controls are
+        self.view, self.dot = {}, None  # what a picture says it is of; a small dark spot
 
     def jpeg(self) -> bytes:
         self.tick += 1
@@ -53,6 +55,8 @@ class Screen:
             d.rectangle(self.spinner, fill=(self.tick * 90 % 256, 0, 0))
         for box in self.drawn:
             d.rectangle(box, fill=(200, 220, 255))
+        if self.dot:
+            d.rectangle(self.dot, fill="black")
         out = io.BytesIO()
         im.save(out, "JPEG", quality=70)
         return out.getvalue()
@@ -78,11 +82,14 @@ class Model:
 
 
 async def turn(
-    reply="click 260 618\n", happens=lambda s: None, before=lambda s: None, ask=lambda s: None, tables="pushed", midway=None
-):
-    """What of `reply` ran. `before`: the screen before the last action;
-    `ask`: what that action did; `happens`: while the model thinks;
-    `midway`: between the first and the second line of its reply."""
+    reply="click 260 618\n", happens=lambda s: None, before=lambda s: None, ask=lambda s: None, tables="pushed", midway=None,
+    press=lambda s: None, space="pixels", asks=False, pause=0.0,
+):  # fmt: skip
+    """What of `reply` ran. `before`: the screen the last reply was about;
+    `press`: what the first action of that reply did, `ask`: what its last one did; `happens`: while the model thinks;
+    `midway`: between the first and the second line of its reply. `space`:
+    the coordinates it writes; `asks`: the safety gate wants the user's yes;
+    `pause`: seconds between the two actions."""
     clock, ring, store, screen = SessionClock(), FrameRing(8), ElementStore(), Screen()
     kill, ran = KillSwitch(), []
     before(screen)
@@ -103,19 +110,26 @@ async def turn(
         while True:
             jpeg = screen.jpeg()
             if jpeg != last:
-                ring.push(Frame(jpeg, W, H, clock.now(), display=DISPLAY, meta={"windows": screen.windows}))
+                ring.push(Frame(jpeg, W, H, clock.now(), display=DISPLAY, meta={"windows": screen.windows, **screen.view}))
                 if tables == "pushed":
                     store.put(table())
             last = jpeg
             await asyncio.sleep(0.01)
 
     brain = Brain(
-        provider=Model(reply, lambda: happens(screen), midway and (lambda: midway(screen))), decider=None, ring=ring, gate=SafetyGate(), clock=clock,
+        provider=Model(reply, lambda: happens(screen), midway and (lambda: midway(screen))), decider=None, ring=ring, gate=SafetyGate(LocalDecider(), platform="macos"), clock=clock,
         executor=Executor(DryRunBackend(), clock=clock, killswitch=kill, live=False), telemetry=None, killswitch=kill,
         config=BrainConfig(dry_run=False, platform="macos", replan_check=False),
         printer=lambda _: None, elements=store if tables == "pushed" else None,
         look=look if tables != "pushed" else None,
     )  # fmt: skip
+
+    async def confirm(*_, **__):
+        return Verdict("confirm", "a test")
+
+    if asks:
+        brain.gate.assess = confirm
+    brain.space = space
 
     async def film(shots):
         seq = ring.seq + (shots if screen.video else 1 - bool(ring.seq))
@@ -129,7 +143,11 @@ async def turn(
     try:
         async with asyncio.timeout(10):
             await film(6)
-            brain._shots_at_press = ring.latest(5)
+            brain._shots_at_look = brain._last_shots()
+            press(screen)
+            await film(6)
+            await asyncio.sleep(pause)
+            brain._shots_at_press = brain._last_shots()
             ask(screen)
             await film(6)
             brain.task, brain._look_twice = "Go on", True
@@ -260,6 +278,75 @@ class ReplyBesideVideo(unittest.TestCase):
 
     def test_controls_read_before_the_picture(self):
         self.dropped(before=lambda s: setattr(s, "behind", 1000), happens=lambda s: setattr(s, "behind", 0))
+        self.dropped(happens=lambda s: setattr(s, "behind", 1000))
+
+    def test_motion_that_an_earlier_line_of_the_last_reply_began(self):
+        # It moved before the last action, and still it is an effect: of the one before.
+        self.dropped(before=lambda s: setattr(s, "video", None), press=lambda s: setattr(s, "video", VIDEO))
+
+    def test_motion_that_had_stopped_before_the_last_action(self):
+        # The pictures of it are still the last ones there are.
+        self.dropped(pause=0.8, press=lambda s: setattr(s, "video", None), ask=lambda s: setattr(s, "video", VIDEO))
+
+    def test_lines_that_need_the_users_yes(self):
+        def called(reply="click 260 618\n", **names):
+            return dict(reply=reply, before=lambda s: setattr(s, "controls", [{**NEXT, **names}, *s.controls[1:]]))
+
+        self.dropped(
+            *(called(title=t) for t in ("Send", "Delete video", "Buy now", "Sign in", "Post", "Unsubscribe")),
+            called('tap "Send"\n', title="Send"),
+            called("press #1\n", title="", help="Move to Trash"),
+            called('tap "OK"\n', title="OK", dialog="Delete Report 12?"),
+            called('tap "Next"\ntap "Delete"\n', title="Next", id="x", help="Delete"),
+            dict(reply='fill "Name" "Ann\\n"\n'),
+            dict(asks=True),
+        )
+
+    def test_nothing_is_known_of_what_it_lands_on(self):
+        self.dropped(
+            dict(reply="click 600 700\n"),
+            dict(reply="press #1\n", before=lambda s: setattr(s, "controls", [{**NEXT, "title": ""}, PLAY])),
+        )
+
+    def test_two_controls_by_that_name(self):
+        twin = {**NEXT, "n": 9, "y": 700}
+        self.dropped(
+            dict(reply='tap "Next"\n', before=lambda s: s.controls.append(twin)),
+            dict(reply="press #1\n", happens=lambda s: s.controls.append(twin)),
+            dict(reply="press #1\n", before=lambda s: s.controls.append(twin), happens=lambda s: s.controls.pop()),
+        )
+
+    def test_words_in_the_video_that_say_what_plays(self):
+        def title(value, **more):
+            return dict(n=7, role="AXStaticText", value=value, x=820, y=420, w=200, h=20, **more)
+
+        def both(a, b):
+            return dict(before=lambda s: s.controls.append(a), happens=lambda s: s.controls.__setitem__(-1, b))
+
+        self.runs(both(title("0:59 / 3:00"), title("1:00 / 3:00")))
+        self.dropped(
+            both(title("Episode 1"), title("Episode 2")),
+            both(title("1:00", dialog="Up next"), title("1:01", dialog="Are you still there?")),
+        )
+
+    def test_picture_of_something_else(self):
+        keys = ("display", "scale", "region", "hold_generation")
+        self.dropped(*(dict(happens=lambda s, key=key: s.view.update({key: 2})) for key in keys))
+
+    def test_small_change_on_the_target_itself(self):
+        self.dropped(happens=lambda s: setattr(s, "dot", (250, 619, 262, 631)))
+        self.runs(happens=lambda s: setattr(s, "dot", (400, 699, 412, 711)))
+
+    def test_coordinates_on_a_grid_of_1000(self):
+        self.runs(reply="click 203 772\n", space="norm1000")
+        there = dict(n=8, role="AXButton", title="Go", x=680, y=750, w=60, h=40)  # where 700 772 would be in pixels
+        self.dropped(reply="click 700 772\n", space="norm1000", before=lambda s: s.controls.append(there))
+
+    def test_list_that_is_about_as_long_as_it_may_be(self):
+        off = [dict(n=n, role="AXButton", title="x", x=9000, y=10, w=9, h=9) for n in range(10, 300)]
+        for more, cut in ((off, True), (off[:200], False)):
+            table = parse_table(dict(table="t", frame_seq=1, frame=[W, H], elements=[NEXT, *more]))
+            self.assertEqual((len(table), table.truncated), (1, cut))
 
     def test_whole_screen_without_tables(self):
         self.dropped(tables="none")
