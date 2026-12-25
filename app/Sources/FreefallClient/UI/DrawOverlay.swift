@@ -475,8 +475,8 @@ struct DrawLayerView: View {
         if it.isCard {
             // A card belongs to the display of its anchor (or the pointer's, for an answer without one).
             let p = it.spec.shape == .answer && it.spec.nums.isEmpty && it.spec.element == nil ? store.pointer : it.place.anchor
-            return bounds.contains(p) || (OverlayGeometry.display(for: p, in: Displays.all()).map {
-                OverlayGeometry.frame(of: $0) == bounds } ?? false)
+            // The controller's displays, as in `step`: they must agree on when it moves.
+            return bounds.contains(p) || controller?.bounds(for: p) == bounds
         }
         return bounds.intersects(it.place.rect.insetBy(dx: -40, dy: -40)) || bounds.contains(it.place.anchor)
     }
