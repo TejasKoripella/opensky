@@ -1,6 +1,8 @@
 """Instant commands: a small English grammar matched before any model call.
 
     open <app or folder>       -> open "<name>"
+    switch to Safari | launch Chrome | go to Downloads (Mac)
+    go up one folder (Finder) | focus the address bar (Mac browser)
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
@@ -164,6 +166,40 @@ _REPEAT = re.compile(
 
 class InstantError(ValueError):
     """A matched command that cannot run here; the message is for the user."""
+
+
+# Restrict conversational verbs to known names. "Switch to the other window"
+# and "go to the next meeting" need the planner. Use the Mac client's own
+# open command so private capture, mode and safety checks still apply.
+_MAC_APPS = {
+    name.casefold(): name
+    for name in (
+        "Finder", "Safari", "Google Chrome", "Firefox", "System Settings", "Notes", "Mail",
+        "Messages", "Calendar", "Reminders", "Preview", "TextEdit", "Calculator", "Maps",
+        "Photos", "FaceTime", "Slack", "Zoom", "Visual Studio Code",
+    )
+}
+_MAC_APPS.update({"chrome": "Google Chrome", "vs code": "Visual Studio Code"})
+_MAC_FOLDERS = {"downloads", "documents", "desktop", "applications", "pictures", "movies"}
+
+
+def _mac_navigation(phrase: str, app: str | None) -> Intent | None:
+    if match := re.fullmatch(r"(?:switch to|launch|open up|open) (.+)", phrase):
+        if name := _MAC_APPS.get(match[1].removesuffix(" app")):
+            return Intent("open", text=name)
+    if match := re.fullmatch(r"go to (?:(?:my|the) )?(\w+)(?: folder)?", phrase):
+        if match[1] in _MAC_FOLDERS:
+            return Intent("open", text=match[1].title())
+    if (app or "").casefold() in {"finder", "com.apple.finder"}:
+        if phrase in {"go up one folder", "go up a folder", "go to the parent folder", "go to parent folder"}:
+            return Intent("press", keys=("cmd", "up"))
+        if phrase == "go to folder":
+            return Intent("press", keys=("cmd", "shift", "g"))
+        if phrase in {"new finder window", "open a new finder window"}:
+            return Intent("press", keys=("cmd", "n"))
+    if is_browser(app) and re.fullmatch(r"(?:focus|select|go to) (?:the )?(?:address|url) bar", phrase):
+        return Intent("press", keys=("cmd", "l"))
+    return None
 
 
 @dataclass(frozen=True)
@@ -549,6 +585,8 @@ def match(
 
     # Quoted words are text to act on, never a shortcut ("search 'undo'").
     if not any(q in s for q in "\"'“”‘«»"):
+        if resolve_platform(platform) == "macos" and (nav := _mac_navigation(" ".join(low.split()), app)):
+            return nav
         # Dictation and some keyboards send decomposed accents ("atra" plus a
         # combining acute), which the phrases below never match. Normalise
         # only this copy: the text that gets typed must stay as it was sent.

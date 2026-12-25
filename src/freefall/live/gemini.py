@@ -9,7 +9,9 @@ resumption (past the 10-minute socket cap and the 120 s idle close).
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 from typing import Any, AsyncIterator, Sequence
 
 from ..providers.gemini_live import (
@@ -46,6 +48,58 @@ def usage_from(meta: dict[str, Any]) -> Usage:
         u.out_text += int(meta.get("responseTokenCount") or 0)
     u.out_text += int(meta.get("thoughtsTokenCount") or 0)
     return u
+
+
+RECONNECT_DELAYS_S = (0.0, 0.5, 1.5)  # one failed attempt must not end the session
+READY_WAIT_S = 5.0
+
+
+class ResumingSession(GeminiLiveSession):
+    """The always-on session's socket rotation. Audio, frames and tool results
+    wait until the new socket has finished setup (nothing else may be sent
+    before `setupComplete`) and go out the moment it has."""
+
+    def __init__(self, **kw: Any) -> None:
+        super().__init__(**kw)
+        self._ready = asyncio.Event()
+
+    async def connect(self, timing=None) -> None:
+        self._ready.clear()
+        await super().connect(timing)
+        self._ready.set()
+
+    async def close(self) -> None:
+        await super().close()
+        self._ready.set()  # wake waiting senders: there is no socket for them
+
+    async def _rotate(self) -> bool:
+        self._ready.clear()
+        for delay in RECONNECT_DELAYS_S:
+            await asyncio.sleep(delay)
+            if await super()._rotate():
+                return True
+        return False
+
+    async def _send_json(self, payload: dict[str, Any]) -> None:
+        if "setup" in payload:
+            await self._ws.send(json.dumps(payload))
+            self.last_send_at = self._clock()
+            return
+        text = json.dumps(payload)
+        while True:
+            try:
+                async with asyncio.timeout(READY_WAIT_S):
+                    await self._ready.wait()
+            except TimeoutError:
+                raise ProviderError("Gemini Live is reconnecting") from None
+            async with self._send_lock:
+                if not self._ready.is_set():
+                    continue  # rotated while this waited for the lock
+                if self._ws is None:
+                    raise ProviderError("Gemini Live WebSocket is not connected")
+                await self._ws.send(text)
+            self.last_send_at = self._clock()
+            return
 
 
 class GeminiLiveBackend:
@@ -85,7 +139,7 @@ class GeminiLiveBackend:
         self.frames_sent = 0
 
     async def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
-        self.session = GeminiLiveSession(
+        self.session = ResumingSession(
             model=self.model,
             api_key=self._key,
             base_url=self.base_url,
@@ -157,7 +211,8 @@ class GeminiLiveBackend:
                 # Text riding on the interrupted message is the tail of the
                 # reply just cut off. LiveAgent clears its reply on
                 # "interrupted", so yielding that tail after it would open the
-                # next reply with it. Display only: audio is left as it was.
+                # next reply with it. Its audio is dropped too: the client has
+                # just been told to clear its queue, and would play it after.
                 interrupted = bool(sc.get("interrupted"))
                 if interrupted:
                     yield LiveEvent("interrupted")
@@ -167,7 +222,7 @@ class GeminiLiveBackend:
                         if not isinstance(part, dict) or part.get("thought"):
                             continue
                         inline = part.get("inlineData")
-                        if isinstance(inline, dict) and inline.get("data"):
+                        if isinstance(inline, dict) and inline.get("data") and not interrupted:
                             yield LiveEvent("audio_out", audio=base64.b64decode(inline["data"]))
                         if part.get("text") and not interrupted:
                             yield LiveEvent("transcript_out", text=part["text"])

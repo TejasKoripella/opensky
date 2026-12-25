@@ -42,7 +42,7 @@ public enum WakeWord {
         return words.isEmpty ? .alone : .request(words.joined(separator: " "))
     }
 
-    static let stops: Set<String> = ["stop", "stop it", "cancel", "cancel that", "never mind", "nevermind"]
+    static let stops: Set<String> = ["stop", "stop it", "stop now", "cancel", "cancel that", "never mind", "nevermind"]
 
     /// "Skydive, stop" ends the running task instead of starting one.
     public static func isStop(_ request: String) -> Bool {
@@ -63,26 +63,29 @@ public struct UtteranceCutter: Sendable {
 
     public static let rate = 24_000.0
     /// Quiet this long ends an utterance.
-    static let endSilence = 0.8
+    static let endSilence = 0.56
     /// Louder than the room for less than this is a click or a cough.
-    static let minSpeech = 0.25
+    static let minSpeech = 0.16
     static let runUp = 0.4
     static let maxLength = 20.0
     /// How far above the room's level speech starts, and stays, in dB.
     static let startAbove = 10.0
     static let stayAbove = 6.0
     /// Nothing quieter than this is ever speech.
-    static let quietest = -52.0
+    static let quietest = -56.0
 
     public private(set) var time = 0.0
     public private(set) var speaking = false
-    var floor = -60.0
+    var floor = -68.0
     var before = Data()
     var pcm = Data()
     var start = 0.0
     var loud = 0.0
     var quiet = 0.0
-    var lowest = 0.0
+    var peak = 0.0
+    var steadyLow = 0.0
+    var steadyHigh = 0.0
+    var steady = 0.0
 
     public init() {}
 
@@ -113,7 +116,10 @@ public struct UtteranceCutter: Sendable {
                 before = Data()
                 loud = seconds
                 quiet = 0
-                lowest = db
+                peak = db
+                steadyLow = db
+                steadyHigh = db
+                steady = seconds
             } else {
                 // The room's level: follows down at once, up slowly.
                 floor += (db - floor) * (db < floor ? 0.5 : 0.05)
@@ -125,19 +131,30 @@ public struct UtteranceCutter: Sendable {
             return nil
         }
         pcm.append(chunk)
-        lowest = min(lowest, db)
         if db > max(floor + Self.stayAbove, Self.quietest) {
             loud += seconds
             quiet = 0
+            peak = max(peak, db)
+            // A fan can hold the mic open for the entire 20 s limit. Learn
+            // a steady room level, either on its own or after a louder word.
+            if steady == 0 || max(steadyHigh, db) - min(steadyLow, db) > 2 {
+                steadyLow = db
+                steadyHigh = db
+                steady = 0
+            }
+            steadyLow = min(steadyLow, db)
+            steadyHigh = max(steadyHigh, db)
+            steady += seconds
         } else {
             quiet += seconds
+            steady = 0
         }
         let full = time + seconds - start >= Self.maxLength
-        guard quiet >= Self.endSilence || full else { return nil }
-        // Twenty seconds without a pause is a fan or music: that is the room now.
-        if full && quiet < Self.endSilence { floor = max(floor, lowest) }
+        let constant = steady >= 1.2 && steadyHigh < -25 && (steady >= loud - 0.001 || peak - steadyHigh >= 10)
+        guard quiet + 1e-9 >= Self.endSilence || full || constant else { return nil }
+        if constant { floor = steadyHigh }
         let done = Utterance(pcm: pcm, start: start)
-        let enough = loud >= Self.minSpeech
+        let enough = loud - (constant ? steady : 0) + 1e-9 >= Self.minSpeech
         speaking = false
         pcm = Data()
         return enough ? done : nil
