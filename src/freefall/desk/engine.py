@@ -371,6 +371,10 @@ class DeskBrain(Brain):
             out.append(f)
         return out
 
+    def _plan_start(self) -> Command | None:
+        # What to do first is known already: nothing to wait for.
+        return None if self.engine.instant_lines is not None or self.begun else super()._plan_start()
+
     def _recall(self) -> list[str] | None:
         if self.engine.instant_lines is not None:
             return self.engine.instant_lines
