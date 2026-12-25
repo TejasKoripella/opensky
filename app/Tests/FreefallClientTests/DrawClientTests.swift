@@ -267,24 +267,6 @@ import Testing
         #expect(redraws(c, at: corner, from: t + 1, seconds: 10) == 0)
     }
 
-    /// Every frame of a whole life has the opacity and progress of its own time.
-    @Test func everyKindStillFadesDrawsOnAndGoes() throws {
-        for shape in DrawShape.allCases where shape != .erase {
-            for drawTime in [0, 0.45, 2.0] {
-                let store = DrawingStore(), t = BuddyModel.now
-                let it = item(shape, start: t + 0.5, drawTime: drawTime)
-                try store.add(it)
-                for i in 1...(60 * 10) {
-                    let at = t + Double(i) / 60
-                    store.tick(at)
-                    #expect(store.items.isEmpty == it.gone(at: at), "\(shape)")
-                    #expect(it.opacity(at: store.now) == it.opacity(at: at) || store.items.isEmpty, "\(shape)")
-                    #expect(it.progress(at: store.now) == it.progress(at: at), "\(shape)")
-                }
-            }
-        }
-    }
-
     /// Added after a long rest, a drawing starts at its beginning.
     @Test func whatIsAddedAfterARestStartsAtItsBeginning() throws {
         let c = controller(), t = BuddyModel.now
@@ -322,5 +304,140 @@ import Testing
         #expect(views.map { $0.touches(answer) } == [false, true])
         #expect(redraws(c, at: corner, from: t + 2, seconds: 1) == 1)
         #expect(views.map { $0.touches(answer) } == [true, false])
+    }
+}
+
+/// The layer is drawn again only when the store publishes. Whatever happens,
+/// the picture from the last publish must be the one that drawing every frame
+/// gives (as before): the same random events go to the store and to a plain
+/// board that expires on every tick and reads the time and pointer live.
+@MainActor @Suite struct StillLikeAlwaysRedrawnTests {
+    struct Look: Equatable {
+        var item: DrawItem, opacity: Double, progress: Double
+    }
+    struct Picture: Equatable {
+        var displays: [[Look]], hover: String?
+    }
+    struct Random: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {  // SplitMix64: the same numbers for a seed on every Mac
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    // Far from where other tests click: `step` tells OwnWindows about hovered drawings.
+    static let origin = CGPoint(x: 20000, y: 20000)
+    static func display(_ id: UInt32, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> DisplayGeometry {
+        DisplayGeometry(id: id, x: origin.x + x, y: origin.y + y, widthPt: w, heightPt: h, scale: 1)
+    }
+    static let arrangements = [[display(1, 0, 0, 800, 600), display(2, 800, 0, 800, 600)], [display(1, 0, 0, 800, 600)],
+                               [display(2, 0, 0, 1000, 700), display(1, -800, 50, 800, 600), display(3, 0, 700, 1000, 500)]]
+    static let shapes = DrawShape.allCases.filter { $0 != .erase } + [.answer, .answer, .answer]  // the ones that follow the pointer
+
+    @Test(arguments: 1...10) func aStillPictureIsAlwaysTheCurrentOne(seed: UInt64) {
+        let frames = 200  // few: other tests wait for the main thread meanwhile
+        var r = Random(state: seed)
+        let c = DrawOverlayController(), store = c.store
+        c.tracking = true  // never looks at the real windows
+        var board = DrawBoard(), hover: String?, paused = false  // drawn every frame
+        var views: [DrawLayerView] = [], published = true, screen = Picture(displays: [], hover: nil)
+        let sub = store.objectWillChange.sink { published = true }
+        defer { sub.cancel(); store.clear(byUser: false); c.step(pointer: Self.origin, now: 0) }
+        func rearrange() {  // as `rebuild`: new panels, drawn from the store as it is
+            c.displays = Self.arrangements.randomElement(using: &r)!
+            views = c.displays.map { DrawLayerView(store: store, bounds: OverlayGeometry.frame(of: $0), controller: c) }
+            published = true
+        }
+        func look(_ i: DrawItem, _ t: Double) -> Look { Look(item: i, opacity: i.opacity(at: t), progress: i.progress(at: t)) }
+        func somewhere() -> CGPoint {
+            CGPoint(x: Self.origin.x + .random(in: -850...1700, using: &r), y: Self.origin.y + .random(in: -50...1250, using: &r))
+        }
+        rearrange()
+        var t = BuddyModel.now, pointer = somewhere(), n = 0, redraws = 0
+        for tick in 1...frames {
+            if Double.random(in: 0...1, using: &r) < 0.2 {
+                let any = board.items.randomElement(using: &r)
+                switch Int.random(in: 0..<20, using: &r) {
+                case 0..<9:
+                    let shape = Self.shapes.randomElement(using: &r)!, p = somewhere()
+                    let points = [p, CGPoint(x: p.x + 60, y: p.y + 40), CGPoint(x: p.x + 120, y: p.y)]
+                    n += 1
+                    let i = DrawItem(id: "\(n)", spec: DrawSpec(shape: shape, step: 1, text: "Save", id: Bool.random(using: &r) ? "@\(n % 5)" : nil,
+                                                               keep: Int.random(in: 0..<4, using: &r) == 0),
+                                     place: DrawPlacement(rect: CGRect(x: p.x, y: p.y, width: 120, height: 40), points: points, anchor: p),
+                                     start: t + [0, 0, 0.4].randomElement(using: &r)!, drawTime: [0, 0.45, 2].randomElement(using: &r)!,
+                                     window: [nil, 7, 8].randomElement(using: &r)!)
+                    try? store.add(i)
+                    if !paused { _ = try? board.add(i) }
+                case 9: if let any { store.dismiss(id: any.id); board.dismiss(id: any.id) }
+                case 10: if let name = any?.name { store.erase(name: name); board.erase(name: name) }
+                case 11:
+                    let area = CGRect(origin: somewhere(), size: CGSize(width: 300, height: 200))
+                    store.erase(touching: area)
+                    board.erase(touching: area)
+                case 12: store.dismiss(window: 8, byUser: true); board.dismiss(window: 8)
+                case 13, 14: store.move(window: 7, dx: 9, dy: -4, at: t); board.move(window: 7, dx: 9, dy: -4)
+                case 15:
+                    if let any {
+                        let place = any.place.offsetBy(dx: 30, dy: 20)
+                        store.setPlace(id: any.id, place, at: t)
+                        board.setPlace(id: any.id, place)
+                    }
+                case 16: rearrange()
+                case 17:
+                    paused.toggle()
+                    store.setPaused(paused)
+                    if paused { board.clear() }
+                case 18: if Bool.random(using: &r) { store.clear(byUser: true); board.clear() }
+                default: t += [-0.5, 1, 5.95, 6.5, 3600].randomElement(using: &r)!  // a stall, a Mac asleep, a clock set back
+                }
+            }
+            if Double.random(in: 0...1, using: &r) < 0.1 {
+                let edge = board.items.randomElement(using: &r).map { CGPoint(x: $0.place.rect.minX, y: $0.place.rect.midY) }
+                pointer = Bool.random(using: &r) ? edge ?? somewhere() : somewhere()
+            }
+            t += [1.0 / 60, 1.0 / 60, 0.15].randomElement(using: &r)!
+
+            // Every frame, as before. `hover` of a drawing that left is dropped, as `forget` does.
+            board.expire(at: t)
+            if !board.items.contains(where: { $0.id == hover }) { hover = nil }
+            let hit = DrawHitTest.hit(pointer, items: board.items, cards: [:], hover: hover, time: t, bounds: c.bounds(for:))
+            switch hit {
+            case .shape(let i)?, .close(let i)?: hover = i
+            default: hover = nil
+            }
+            let current = Picture(displays: c.displays.map { d in
+                board.items.filter { i in
+                    let free = i.spec.shape == .answer
+                    if i.isCard { return OverlayGeometry.display(for: free ? pointer : i.place.anchor, in: c.displays)?.id == d.id }
+                    let f = OverlayGeometry.frame(of: d)
+                    return f.intersects(i.place.rect.insetBy(dx: -40, dy: -40)) || f.contains(i.place.anchor)
+                }.map { look($0, t) }
+            }, hover: hover)
+
+            c.step(pointer: pointer, now: t)
+            if published {
+                published = false
+                redraws += 1
+                screen = Picture(displays: views.map { v in store.items.filter(v.touches).map { look($0, store.now) } }, hover: store.hover)
+            }
+            guard screen == current else {
+                Issue.record("seed \(seed), frame \(tick): on screen \(screen), should be \(current)")
+                return
+            }
+            // A click between two frames is tested at the store's time.
+func click(_ items: [DrawItem], _ hover: String?, _ time: Double) -> DrawHit? {
+                DrawHitTest.hit(pointer, items: items, cards: [:], hover: hover, time: time, bounds: c.bounds(for:))
+            }
+            guard tick % 10 != 0 || click(store.items, store.hover, store.now) == click(board.items, hover, t) else {
+                Issue.record("seed \(seed), frame \(tick): a click would hit something else")
+                return
+            }
+        }
+        #expect(n > 5 && redraws < frames)  // things came and stood still
     }
 }
