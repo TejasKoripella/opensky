@@ -1,3 +1,4 @@
+import Combine
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -109,5 +110,58 @@ import Testing
         while OwnWindows.takeWanted().isEmpty { await Task.yield() }
         OwnWindows.setTakingClicks([])
         #expect(await waiting.value < 4)
+    }
+}
+
+/// The indicator is always up, so what the overlay does at rest it does all
+/// day. A new pose redraws every screen's overlay.
+@MainActor
+@Suite struct RestingOverlayTests {
+    /// Poses published while `m` takes `seconds` of 60 Hz steps from `start`.
+    func redraws(_ m: BuddyModel, from start: Double, seconds: Double) -> Int {
+        var n = 0
+        let c = m.objectWillChange.sink { n += 1 }
+        defer { c.cancel() }
+        for i in 1...Int(seconds * 60) { m.advance(pointer: CGPoint(x: i, y: i), now: start + Double(i) / 60) }
+        return n
+    }
+
+    func resting() -> (BuddyModel, Double) {
+        let m = BuddyModel()
+        m.followPointer = false
+        let t = BuddyModel.now
+        m.advance(pointer: .zero, now: t - 5)
+        _ = redraws(m, from: t - 5, seconds: 5)  // let the cursor fade out
+        return (m, t)
+    }
+
+    @Test func atRestNothingIsDrawnAgain() {
+        let (m, t) = resting()
+        #expect(redraws(m, from: t, seconds: 10) == 0)
+    }
+
+    @Test func aTaskAQuestionInkAndABubbleStillAnimate() {
+        let starts: [(BuddyModel) -> Void] = [
+            { $0.set(state: .working) },
+            { $0.requestConfirm(id: "c", summary: "Press Send", countdown: 60) },
+            { $0.draw(.init(shape: "circle", rect: .zero, color: .red, until: BuddyModel.now + 60)) },
+            { $0.say("hello there") },
+        ]
+        for start in starts {
+            let (m, t) = resting()
+            start(m)
+            #expect(redraws(m, from: t, seconds: 1) >= 60)
+        }
+    }
+
+    /// Something that appears after a long rest is not drawn as if it were old.
+    @Test func whatAppearsAfterARestStartsAtItsBeginning() throws {
+        let m = BuddyModel()
+        m.followPointer = false
+        m.advance(pointer: .zero, now: BuddyModel.now - 100)
+        m.requestConfirm(id: "c", summary: "Press Send", countdown: 10)
+        #expect(try #require(m.confirm).remaining(at: m.pose.time) <= 10.05)
+        m.set(state: .done)
+        #expect(m.pose.time - (try #require(m.burstStart)) > -0.05)
     }
 }
