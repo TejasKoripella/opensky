@@ -186,9 +186,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func commandView(on screen: NSScreen) -> PopoverView {
-        PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
+        PopoverView(state: state,
+                    openSettings: { [weak self] in self?.openSettings(pane: nil) },
+                    openSettingsPane: { [weak self] pane in self?.openSettings(pane: pane) },
                     openHistory: { [weak self] in self?.show("history") },
                     maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
+    }
+
+    func openSettings(pane: SettingsView.Pane?) {
+        if let pane { state.settingsPane = pane }
+        show("settings")
     }
 
     /// Watches the shown popover's window; AppKit can move or grow it after
@@ -456,7 +463,7 @@ enum AppWindows {
         case "settings":
             view = AnyView(SettingsView(state: state))
             title = "Settings"
-            style.insert(.fullSizeContentView)
+            style.insert([.fullSizeContentView, .resizable])
         case "history":
             view = AnyView(HistoryView(state: state))
             title = "History"
