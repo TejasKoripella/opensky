@@ -45,4 +45,50 @@ import Testing
         capture.emit(try SecureFieldMaskTests.white(), width: 160, height: 120, changed: [], area: Self.area)
         #expect(MaskTests.luma(try #require(frames.first).jpeg).px[20 * 160 + 60] < 10)
     }
+
+    @Test func privateModeEmitSharesOneWindowListSnapshot() throws {
+        var frames = [CapturedFrame]()
+        var options = CaptureOptions()
+        options.mode = .app
+        options.targetApp = String(getpid())
+        options.cropToTarget = false
+        let capture = ScreenCapturer(options: options, clock: SessionClock()) { frames.append($0) }
+        capture.bound = try #require(ProcessIdentity.of(getpid()))
+        capture.display = Self.area
+        capture.fullDisplay = Self.area
+        capture.secureFields = { _ in .mask([]) }
+
+        let target = CGRect(x: -230, y: 45, width: 60, height: 40)
+        let vaultWindow: [String: Any] = [
+            kCGWindowOwnerPID as String: NSNumber(value: Int32(999_999)),
+            kCGWindowOwnerName as String: "1Password",
+            kCGWindowName as String: "Vault",
+            kCGWindowLayer as String: 0,
+            kCGWindowIsOnscreen as String: true,
+            kCGWindowBounds as String: Self.vault.dictionaryRepresentation as NSDictionary,
+        ]
+        let targetWindow: [String: Any] = [
+            kCGWindowOwnerPID as String: getpid(),
+            kCGWindowOwnerName as String: "FixtureApp",
+            kCGWindowName as String: "FixtureApp",
+            kCGWindowLayer as String: 0,
+            kCGWindowIsOnscreen as String: true,
+            kCGWindowBounds as String: ["X": target.minX, "Y": target.minY,
+                                        "Width": target.width, "Height": target.height] as [String: CGFloat],
+        ]
+        var windowListCalls = 0
+        capture.onScreenWindows = {
+            windowListCalls += 1
+            return [vaultWindow, targetWindow]
+        }
+
+        capture.emit(try SecureFieldMaskTests.white(), width: 160, height: 120, changed: [], area: Self.area)
+        #expect(windowListCalls == 1)
+        let frame = try #require(frames.first)
+        #expect(frame.windows == 1)
+        let px = MaskTests.luma(frame.jpeg).px
+        #expect(px[20 * 160 + 60] < 10)   // 1Password vault inside the target window is blacked out
+        #expect(px[60 * 160 + 100] > 240) // visible part of the target window is untouched
+        #expect(px[110 * 160 + 10] < 10)  // outside the target window is masked black
+    }
 }

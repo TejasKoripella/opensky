@@ -189,6 +189,7 @@ public final class BuddyModel: ObservableObject {
 
     public func set(state s: BuddyState, text: String? = nil) {
         let changed = s != state
+        if changed { wake() }
         state = s
         labelText = text ?? s.word
         if s == .idle { place = .middle }
@@ -211,8 +212,8 @@ public final class BuddyModel: ObservableObject {
     /// A few plain words on the pill: 40 characters at most, never cut mid-word.
     public func showError(_ text: String) { set(state: .error, text: CompanionNotice.fit(text)) }
 
-    public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
-    public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    public func say(_ text: String) { wake(); bubble = Bubble(text: text, style: .say, start: Self.now) }
+    public func transcript(_ text: String) { wake(); bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {
@@ -246,6 +247,7 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func requestConfirm(id: String, summary: String, countdown: Double) {
+        wake()
         confirm = Confirm(id: id, summary: summary, total: max(1, countdown), start: clock())
         set(state: .waiting, text: "Waiting for you")
         Announcer.shared.announce("Freefall wants to \(summary.lowercased()) in \(Int(countdown)) seconds", high: true)
@@ -279,6 +281,7 @@ public final class BuddyModel: ObservableObject {
     public func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
 
     public func draw(_ i: Ink) {
+        wake()
         ink.append(i)
         if ink.count > 24 { ink.removeFirst(ink.count - 24) }
     }
@@ -383,7 +386,7 @@ public final class BuddyModel: ObservableObject {
         }
     }
 
-    public func clickRipple(at p: CGPoint) { ripple = (p, Self.now) }
+    public func clickRipple(at p: CGPoint) { wake(); ripple = (p, Self.now) }
 
     // MARK: - The separate cursor
 
@@ -489,7 +492,31 @@ public final class BuddyModel: ObservableObject {
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
         stepPresence(&p, pointer: pointer, now: t, dt: dt)
-        pose = p
+        // Every new pose draws the whole overlay again. The indicator is
+        // always up, so at rest that was 60 redraws a second of one picture.
+        if drawsTime || looksDifferent(p) { pose = p }
+    }
+
+    /// Something on the overlay moves with the clock alone.
+    var drawsTime: Bool {
+        state != .idle || confirm != nil || bubble != nil || !ink.isEmpty || ripple != nil || burstStart != nil
+    }
+
+    /// Whether `p` would draw another picture than the pose on screen. Time
+    /// does not count (see `drawsTime`), nor does the breath of a hidden cursor.
+    func looksDifferent(_ p: Pose) -> Bool {
+        var q = p
+        q.time = pose.time
+        if q.presence <= 0 && pose.presence <= 0 { q.breath = pose.breath }
+        return q != pose
+    }
+
+    /// The pose keeps its old time at rest. Bring it up to date before
+    /// something that is drawn by its age appears, or its first frame would
+    /// show an age counted from the old time.
+    func wake() {
+        let t = Self.now
+        if t - pose.time > 0.05 { pose.time = t }
     }
 }
 

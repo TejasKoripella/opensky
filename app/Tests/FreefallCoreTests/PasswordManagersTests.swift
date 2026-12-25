@@ -79,4 +79,29 @@ import Testing
         #expect(area == expected)
         #expect(parts.allSatisfy { $0.intersection(hole).isEmpty })
     }
+
+    @Test func rectsMemoizesBundleLookupPerUniquePIDIncludingNil() {
+        let vault1 = CGRect(x: 10, y: 10, width: 200, height: 150)
+        let vault2 = CGRect(x: 300, y: 10, width: 200, height: 150)
+        // Many windows sharing only 3 PIDs, including a daemon PID (WindowServer)
+        // whose bundleOf lookup returns nil.
+        var windows: [[String: Any]] = []
+        for i in 0..<20 {
+            windows.append(Self.window(100, "WindowServer", "", CGRect(x: CGFloat(i * 10), y: 500, width: 50, height: 50)))
+        }
+        for i in 0..<20 {
+            windows.append(Self.window(200, "FixtureApp", "Doc \(i)", CGRect(x: CGFloat(i * 10), y: 600, width: 80, height: 60)))
+        }
+        windows.append(Self.window(300, "FixtureApp", "Vault 1", vault1))
+        windows.append(Self.window(300, "FixtureApp", "Vault 2", vault2))
+
+        let bundles: [pid_t: String] = [200: "ai.freefall.fixture", 300: "com.1password.1password"]
+        var calls: [pid_t: Int] = [:]
+        let rects = PasswordManagers.rects(windows) { pid in
+            calls[pid, default: 0] += 1
+            return bundles[pid]
+        }
+        #expect(rects == [vault1, vault2])
+        #expect(calls == [100: 1, 200: 1, 300: 1])
+    }
 }

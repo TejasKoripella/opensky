@@ -1,0 +1,104 @@
+import Foundation
+import Testing
+@testable import FreefallApp
+@testable import FreefallCore
+
+@MainActor
+struct RecipientsConfigReadTests {
+    private func makeState(provider: String, model: String, env: [String: String] = [:],
+                           configText: String? = nil) -> (AppState, () -> Int) {
+        let state = onboardingState()
+        state.provider = provider
+        state.model = model
+        state.processEnvironment = { env }
+        var reads = 0
+        state.loadBrainConfigText = {
+            reads += 1
+            return configText
+        }
+        return (state, { reads })
+    }
+
+    @Test func cloudProviderWithReportedDeciderPerformsZeroConfigReads() {
+        let (state, reads) = makeState(
+            provider: "OpenRouter",
+            model: "google/gemini-3.1-flash-lite",
+            configText: "decider = \"gemini-decision:gemini-decision-2\"\n[base_urls]\nollama = \"http://gpu-box.lan:11434\"\n"
+        )
+        state.brainReportsDecider = "local"
+        state.brainReportsSpecs = ["openrouter:google/gemini-3.1-flash-lite", "local", "off"]
+
+        #expect(state.recipients(includeLive: false) == ["OpenRouter (Google model)"])
+        #expect(reads() == 0)
+    }
+
+    @Test func cloudProviderWithEnvDeciderPerformsZeroConfigReads() {
+        let (state, reads) = makeState(
+            provider: "OpenAI",
+            model: "gpt-6-luna",
+            env: ["FREEFALL_DECIDER": "gemini-decision:gemini-decision-2"],
+            configText: "decider = \"local\"\n"
+        )
+        state.brainReportsDecider = nil
+
+        #expect(state.recipients(includeLive: false) == ["OpenAI", "Google"])
+        #expect(reads() == 0)
+    }
+
+    @Test func cloudProviderWithCustomConfigDeciderReadsConfigOnce() {
+        let (state, reads) = makeState(
+            provider: "OpenAI",
+            model: "gpt-6-luna",
+            configText: "decider = \"gemini-decision:gemini-decision-2\"\n"
+        )
+        state.brainReportsDecider = nil
+
+        #expect(state.recipients(includeLive: false) == ["OpenAI", "Google"])
+        #expect(reads() == 1)
+    }
+
+    @Test func localProviderWithoutReportedDeciderReadsConfigAtMostOnce() {
+        let config = """
+        decider = "gemini-decision:gemini-decision-2"
+        [base_urls]
+        ollama = "http://gpu-box.lan:11434"
+        vllm = "http://vllm-box.lan:8000"
+        """
+        let (state, reads) = makeState(provider: "Local", model: "qwen2.5vl:7b", configText: config)
+        state.brainReportsDecider = nil
+        state.brainReportsSpecs = ["ollama:qwen2.5vl:7b", "vllm:qwen"]
+
+        #expect(state.recipients(includeLive: false) == [
+            "the Ollama server at gpu-box.lan",
+            "Google",
+            "the vLLM server at vllm-box.lan",
+        ])
+        #expect(reads() == 1)
+    }
+
+    @Test func localProviderWithEnvBaseURLAndReportedDeciderPerformsZeroConfigReads() {
+        let (state, reads) = makeState(
+            provider: "Local",
+            model: "qwen2.5vl:7b",
+            env: ["FREEFALL_OLLAMA_BASE_URL": "http://env-box.lan:11434"],
+            configText: "[base_urls]\nollama = \"http://gpu-box.lan:11434\"\n"
+        )
+        state.brainReportsDecider = "local"
+        state.brainReportsSpecs = ["ollama:qwen2.5vl:7b"]
+
+        #expect(state.recipients(includeLive: false) == ["the Ollama server at env-box.lan"])
+        #expect(reads() == 0)
+    }
+
+    @Test func localProviderOnLoopbackReturnsEmptyRecipientsWithSingleRead() {
+        let (state, reads) = makeState(
+            provider: "Local",
+            model: "qwen2.5vl:7b",
+            configText: "[base_urls]\nollama = \"http://127.0.0.1:11434\"\n"
+        )
+        state.brainReportsDecider = nil
+
+        #expect(state.recipients(includeLive: false).isEmpty)
+        #expect(reads() == 1)
+    }
+}

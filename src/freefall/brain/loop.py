@@ -2277,10 +2277,6 @@ class Brain:
             names=names,
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
-        logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
-        )
         self._told = len(self.confirmed)
         trouble = bool(self.feedback)  # something did not go as planned
         self.feedback = []
@@ -2292,15 +2288,23 @@ class Brain:
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
             f"{frame.width}x{frame.height}, {len(frame.jpeg) // 1024} KB -> {self.provider.name}"
         )
-        self._log(
-            "turn",
-            turn=turn,
-            frame_seq=frame.seq,
-            frame_t=frame.t,
-            request_t=request_t,
-            context=logged,
-            elements=len(table) if table else 0,
-        )
+        if self.telemetry is not None and self.telemetry.enabled:
+            # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+            if self.private_hints or parts["app_notes"]:
+                logged = build_context(
+                    **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+                )
+            else:
+                logged = context
+            self._log(
+                "turn",
+                turn=turn,
+                frame_seq=frame.seq,
+                frame_t=frame.t,
+                request_t=request_t,
+                context=logged,
+                elements=len(table) if table else 0,
+            )
 
         parser = (AheadParser if ahead else LineParser)(
             width=frame.width, height=frame.height, space=self.space, elements=table if table else None

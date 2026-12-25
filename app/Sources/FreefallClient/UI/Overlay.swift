@@ -298,8 +298,9 @@ public final class OverlayController {
 
     func step() {
         let pointer = Displays.pointer
-        model.advance(pointer: pointer)
-        drawing.step(pointer: pointer, now: model.pose.time)
+        let now = BuddyModel.now  // not the pose's time: that stands still at rest
+        model.advance(pointer: pointer, now: now)
+        drawing.step(pointer: pointer, now: now)
         // At rest it is on the screen in use, during a task on the cursor's.
         let at = model.state == .idle && model.confirm == nil ? pointer : model.pose.tip
         if let on = panels.first(where: { CGDisplayBounds($0.displayID).contains(at) }) ?? panels.first(where: { $0.displayID == model.indicatorDisplay }) ?? panels.first,
