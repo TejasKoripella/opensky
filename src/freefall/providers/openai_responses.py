@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 import httpx
 
-from ._http import _safe_error_text, client, drain
+from ._http import KEEPALIVE_S, _safe_error_text, client, drain
 from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
 
 
@@ -50,7 +50,7 @@ class OpenAIResponses:
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
         # Pooled: a turn does not pay for a new TLS handshake.
-        async with client(self.base_url).stream(
+        async with client(self.base_url, KEEPALIVE_S).stream(
             "POST",
             f"{self.base_url}/responses",
             headers={"Authorization": f"Bearer {key}"},

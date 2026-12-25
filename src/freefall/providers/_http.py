@@ -32,23 +32,25 @@ def timeout_for(url: str) -> httpx.Timeout:
     return LOCAL_TIMEOUT if host and _is_loopback(host) else DEFAULT_TIMEOUT
 
 
-# How long an unused connection is kept for the next call (httpx: 5 s): long
-# enough for the steps of a task, and not longer, as one that died without a
-# sign costs the next call its whole read timeout.
+# How long an unused connection is kept for the next call: long enough for the
+# steps of a task, and not longer, as one that died without a sign costs the
+# next call its whole read timeout. Only for streamed replies: a call on a
+# connection the server is just closing fails, and the brain plans that turn
+# again. Speech-to-text has no second try, so other calls keep httpx's 5 s.
 KEEPALIVE_S = 20.0
-LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S)
+SHORT_KEEPALIVE_S = 5.0
 # How long to wait for the end of a reply's body after its last event.
 DRAIN_S = 0.25
 SLEPT_S = 5.0
 
 USER_AGENT = "freefall/0.1"
 
-# base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
+# (base URL, idle seconds) -> (event loop, pooled client). An httpx.AsyncClient belongs to
 # the loop that first used it (its pool holds loop-owned sockets and locks),
 # so a client from a finished loop must never be handed to the next one: the
 # CLI runs several asyncio.run() blocks in one process. The last field is
 # _network() at the client's last use.
-_clients: dict[str, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient, tuple[str, float]]] = {}
+_clients: dict[tuple[str, float], tuple[asyncio.AbstractEventLoop, httpx.AsyncClient, tuple[str, float]]] = {}
 
 
 def _network() -> tuple[str, float]:
@@ -75,10 +77,11 @@ def _origin(url: str) -> str:
     return f"{target.scheme}://{target.netloc.decode('ascii')}"
 
 
-def client(base_url: str = "") -> httpx.AsyncClient:
-    """One pooled client per base URL and event loop so TLS sessions are reused."""
+def client(base_url: str = "", idle_s: float = SHORT_KEEPALIVE_S) -> httpx.AsyncClient:
+    """One pooled client per base URL, idle time and event loop so TLS sessions are reused."""
     loop = asyncio.get_running_loop()
-    entry = _clients.get(base_url)
+    key = (base_url, idle_s)
+    entry = _clients.get(key)
     network = _network()
     # After a move the old client is dropped, not closed: a reply may still be
     # streaming on it.
@@ -87,12 +90,12 @@ def client(base_url: str = "") -> httpx.AsyncClient:
         c = httpx.AsyncClient(
             timeout=timeout_for(base_url),
             headers={"user-agent": USER_AGENT},
-            limits=LIMITS,
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=idle_s),
             trust_env=not _is_loopback(httpx.URL(base_url).host),
         )
     else:
         c = entry[1]
-    _clients[base_url] = (loop, c, network)
+    _clients[key] = (loop, c, network)
     return c
 
 
@@ -188,7 +191,7 @@ async def sse_json(
     """POST `payload` and yield each SSE `data:` JSON object as it arrives.
     An event of type `last` ends the reply.
     `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
-    c = client(base_url or _origin(url))
+    c = client(base_url or _origin(url), KEEPALIVE_S)
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
         if timing:
             timing.mark_headers()
