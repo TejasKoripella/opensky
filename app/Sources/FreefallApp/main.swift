@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
 
         state.overlay.model.visible = state.showBuddy
-        state.overlay.model.restingText = state.status.restingWord
+        state.overlay.model.restingText = state.restingWord
+        state.overlay.model.onHangUp = { [weak self] in self?.state.setCallMode(false) }
         state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
@@ -131,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
                 self.state.connect()
+                self.state.resumeCall()
             }
         }
     }

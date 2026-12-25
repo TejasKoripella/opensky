@@ -51,6 +51,32 @@ public enum WakeWord {
     }
 }
 
+/// Short commands nobody says to a person ("scroll down", "go back"): call
+/// mode takes them at once, without asking a model.
+public enum PlainCommand {
+    static let polite: Set<String> = ["okay", "ok", "now", "and", "then", "please", "so"]
+    static let verbs: Set<String> = ["scroll", "click", "zoom", "mute", "unmute", "undo", "redo", "minimize", "maximize"]
+    static let pairs: Set<String> = ["go back", "double click", "right click", "press enter", "press return", "press escape",
+                                     "press tab", "press space", "press delete"]
+
+    /// Corrections, right after a request ("no, the other one").
+    static let corrections = ["not that one", "not this one", "the other one", "the first one", "the second one", "the third one",
+                              "the next one", "the last one", "the previous one"]
+
+    /// `followUp`: Freefall took a request a moment ago.
+    public static func matches(_ text: String, followUp: Bool = false) -> Bool {
+        var words = text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
+        if followUp, words.count <= 6 {
+            if words.first == "no" { words.removeFirst() }
+            let said = words.joined(separator: " ") + " "
+            if corrections.contains(where: { said.hasPrefix($0 + " ") }) { return true }
+        }
+        while let first = words.first, polite.contains(first) { words.removeFirst() }
+        guard let first = words.first, words.count <= 8 else { return false }
+        return verbs.contains(first) || (words.count <= 4 && pairs.contains(words.prefix(2).joined(separator: " ")))
+    }
+}
+
 /// Cuts the open microphone into utterances by loudness, on this Mac. Audio
 /// that is not speech is dropped as it comes; only the short run-up before
 /// speech is kept. 24 kHz mono PCM16. Pure: time is counted in audio.

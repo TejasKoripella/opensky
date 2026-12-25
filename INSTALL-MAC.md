@@ -25,8 +25,8 @@ Allow these for **Freefall**, in System Settings > Privacy & Security:
 |---|---|
 | Screen & System Audio Recording | To see the screen. Choose **Quit & Reopen** afterwards. |
 | Accessibility | To click and type, to find buttons by name, to hide password fields, and to stop when you touch the mouse or press Esc twice. |
-| Microphone | To hear you while you hold the talk keys or have Hands-free or Live on. |
-| Speech Recognition | Apple recognizes Hands-free commands on this Mac. It also handles push to talk if the selected speech model fails. |
+| Microphone | To hear you while you hold the talk keys or have Call mode or Live on. |
+| Speech Recognition | Apple turns what Call mode hears into text on this Mac. It also handles push to talk if the selected speech model fails. |
 
 If macOS asks about Input Monitoring, that is for noticing your own mouse and keys.
 
@@ -38,11 +38,13 @@ Hold **Control + Space**, say *open Notes and make a new note*, and let go. If F
 
 While you still talk, your words so far and a picture of the screen go to the model, so the first step is ready when you let go. To turn that off, set `guess_first = false` (see Settings below).
 
-Turn on **Hands-free** in the panel, then say “Skydive, open Notes”. You can also say “Skydive”, wait for the sound, and ask within eight seconds. Say “Skydive, stop” to stop a task. While Freefall is working, “stop” alone works too. Press **Esc twice** if it misses you.
+Turn on **Call mode** in the panel and just talk: “open Notes”, “scroll down”, “no, the other one”. It listens all the time and ignores what is not meant for it. The cloud at the top of the screen says **Listening** while the mic is open. While Freefall is working, “stop” stops the task. Press **Esc twice** if it misses you. The Stop button on the cloud stops a task; with nothing running it ends the call. Call mode comes back when you start Freefall again, until you turn it off.
 
-Hands-free works with your ChatGPT plan. The mic stays open and your Mac recognizes speech locally. Only the request text goes to the planner along with the screen you share. Anyone in the room can use the wake word, so turn Hands-free off when you finish.
+Telling what is meant for Freefall needs macOS 26 or later with Apple Intelligence turned on. Without it, start with “Skydive”: “Skydive, open Notes”. That always works, also when Freefall ignored you, and while it is reading an answer aloud.
 
-If Freefall misses quiet words, open **Settings > Voice** while Hands-free is listening. Check the microphone and input level, then try **Boost quiet speech**. The boost is off by default and can also raise room noise. Try “Skydive, go to Downloads” or “Skydive, switch to Safari” in Dry-run to test recognition without opening anything.
+Call mode works with your ChatGPT plan. Your Mac turns speech into text and decides what is meant for Freefall, both locally. Only those requests go to the planner, as text, along with the screen you share. It can guess wrong: it may miss a request, or act on something said by another person or a TV. In a busy room, turn on **Settings > Voice > Call mode: only when I say “Skydive”**, or turn Call mode off.
+
+If Freefall misses quiet words, open **Settings > Voice** while Call mode is listening. Check the microphone and input level, then try **Boost quiet speech**. The boost is off by default and can also raise room noise. Try “Skydive, go to Downloads” or “Skydive, switch to Safari” in Dry-run to test recognition without opening anything.
 
 **Live** (talk while it watches) is separate: it needs a Gemini or OpenAI API key, saved in Settings > Models. A ChatGPT plan does not cover it, and the company may charge for it. It sends your voice to that company, and asks you first.
 

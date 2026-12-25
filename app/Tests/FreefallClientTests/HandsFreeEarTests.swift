@@ -14,6 +14,12 @@ private final class FakeEarRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     }
 }
 
+private actor Asked {
+    var said: [String] = []
+    var last: [String?] = []
+    func add(_ s: String, _ l: String?) { said.append(s); last.append(l) }
+}
+
 @MainActor
 @Suite(.serialized) struct HandsFreeEarTests {
     func chunk(_ amp: Double) -> Data {
@@ -90,6 +96,79 @@ private final class FakeEarRecognizer: OnDeviceRecognizer, @unchecked Sendable {
         r.answers = Array(repeating: .failure(OnDeviceSpeechError.notOnDevice), count: 4)
         for _ in 0..<4 { await say(ear) }
         #expect(broken == 1)
+    }
+
+    // MARK: Call mode
+
+    @Test func onACallOnlyWhatIsMeantForFreefallRuns() async {
+        let r = FakeEarRecognizer()
+        r.answers = ["did you feed the cat", "open Notes", "scroll down", "um", "stop", "Skydive what is this"].map { .success($0) }
+        let ear = HandsFreeEar(recognizer: r)
+        let asked = Asked()
+        ear.judge = { said, last in await asked.add(said, last); return said == "open Notes" }
+        var got: [WakeGate.Action] = []
+        ear.onAction = { got.append($0) }
+        await hear(ear, 0.001, 1)
+        for _ in 0..<6 { await say(ear) }
+        #expect(got == [.run("open Notes"), .run("scroll down"), .run("what is this")])
+        // Plain commands, single words, stop and the wake word need no model.
+        #expect(await asked.said == ["did you feed the cat", "open Notes"])
+    }
+
+    @Test func aFollowUpIsJudgedWithTheLastRequestForAShortWhile() async {
+        let r = FakeEarRecognizer()
+        r.answers = ["Skydive open the first mail", "make it bold", "no, the other one", "and that was that"].map { .success($0) }
+        let ear = HandsFreeEar(recognizer: r)
+        let asked = Asked()
+        ear.judge = { said, last in await asked.add(said, last); return false }
+        await hear(ear, 0.001, 1)
+        var got: [WakeGate.Action] = []
+        ear.onAction = { got.append($0) }
+        for _ in 0..<3 { await say(ear) }
+        #expect(got == [.run("open the first mail"), .run("no, the other one")])
+        await hear(ear, 0.001, HandsFreeEar.followUp + 2)
+        await say(ear)
+        #expect(await asked.last == ["open the first mail", nil])
+    }
+
+    @Test func freefallDoesNotObeyItsOwnVoice() async {
+        let r = FakeEarRecognizer()
+        r.answers = ["scroll down", "Skydive open Notes", "scroll down"].map { .success($0) }
+        let ear = HandsFreeEar(recognizer: r)
+        ear.judge = { _, _ in true }
+        var speaking = true
+        ear.ownVoice = { speaking }
+        var got: [WakeGate.Action] = []
+        ear.onAction = { got.append($0) }
+        await hear(ear, 0.001, 1)
+        await say(ear)
+        await say(ear)
+        #expect(got == [.run("open Notes")])  // the wake word still gets through
+        speaking = false
+        await hear(ear, 0.001, 1)
+        await say(ear)
+        #expect(got.last == .run("scroll down"))
+    }
+
+    @Test func aVerdictAfterAResetIsForgotten() async {
+        let r = FakeEarRecognizer()
+        r.answers = [.success("open Notes")]
+        let ear = HandsFreeEar(recognizer: r)
+        let asked = Asked()
+        ear.judge = { said, last in
+            await asked.add(said, last)
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return true
+        }
+        var got: [WakeGate.Action] = []
+        ear.onAction = { got.append($0) }
+        await hear(ear, 0.001, 1)
+        for amp in [0.2, 0.001] { for _ in 0..<25 { ear.feed(chunk(amp)) } }
+        for _ in 0..<400 where await asked.said.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        #expect(await asked.said == ["open Notes"])
+        ear.reset()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        #expect(got.isEmpty)
     }
 
     @Test func aResetForgetsTheAnswerOnItsWay() async {

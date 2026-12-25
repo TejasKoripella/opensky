@@ -36,6 +36,23 @@ import Testing
     }
 }
 
+@Suite struct PlainCommandTests {
+    @Test func onlyShortCommandsNobodySaysToAPerson() {
+        for yes in ["Scroll down.", "okay, now go back", "please mute it", "Press enter", "click the blue button"] {
+            #expect(PlainCommand.matches(yes), "\(yes)")
+        }
+        for no in ["", "okay", "go back to the shop and get milk", "press the lift button", "he said scroll down",
+                   "click on everything you see there until the whole thing works again"] {
+            #expect(!PlainCommand.matches(no), "\(no)")
+        }
+        for fix in ["No, the other one.", "not that one, the red one", "the second one"] {
+            #expect(PlainCommand.matches(fix, followUp: true) && !PlainCommand.matches(fix), "\(fix)")
+        }
+        #expect(!PlainCommand.matches("no the other one was much better than this", followUp: true))
+        #expect(!PlainCommand.matches("so how was school", followUp: true))
+    }
+}
+
 @Suite struct UtteranceCutterTests {
     /// 40 ms of a tone at `amp` (0...1).
     func chunk(_ amp: Double) -> Data {

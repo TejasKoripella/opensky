@@ -1,5 +1,5 @@
 import Foundation
-import FreefallClient
+@testable import FreefallClient
 import FreefallCore
 import Testing
 @testable import FreefallApp
@@ -206,6 +206,64 @@ private func watchState(_ mic: FakeMic) -> AppState {
     state.overlay.model.answerConfirm(false)
     state.setHandsFree(false)
     #expect(!state.earOpen && !state.earAuthorized)
+}
+
+/// The pill says Listening only while the microphone is open; the call comes
+/// back at the next launch unless the user ended it.
+@MainActor @Test func aCallShowsListeningAndIsRememberedUntilTheUserEndsIt() async throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let model = state.overlay.model
+    state.makeJudge = { { _, _ in true } }
+    state.resumeCall()
+    #expect(!state.handsFree)  // never on by itself
+    #expect(model.restingText == "Ready")
+
+    state.handsFree = true
+    state.earAuthorized = true
+    state.setCallMode(true)
+    state.defaults.set(true, forKey: AppState.callKey)
+    state.openEar()
+    #expect(model.restingText == "Listening" && model.onCall)
+    #expect(state.earJudges && state.ear.judge != nil)
+    state.callNeedsName = true
+    #expect(!state.earJudges && state.ear.judge == nil)
+    state.callNeedsName = false
+    #expect(state.earJudges)
+    state.status = .connecting
+    #expect(model.restingText == "Connecting")
+    state.status = .connected
+
+    state.endHandsFree("the microphone is unavailable.")
+    #expect(!model.onCall && model.restingText == "Ready")
+    #expect(state.defaults.bool(forKey: AppState.callKey))  // a fault is not the user's choice
+    state.setCallMode(false)
+    #expect(!state.defaults.bool(forKey: AppState.callKey))
+}
+
+/// Stop also ends what was said just before it and is still being judged.
+@MainActor @Test func stopForgetsWhatWasJustSaid() throws {
+    let state = watchState(FakeMic())
+    let session = try #require(state.session)
+    state.wire(session)
+    state.makeJudge = { { _, _ in true } }
+    state.handsFree = true
+    state.earAuthorized = true
+    state.openEar()
+    state.ear.job = UUID()
+    session.userStop()
+    #expect(state.ear.job == nil && state.earOpen)
+    state.setHandsFree(false)
+}
+
+@MainActor @Test func withoutTheOnDeviceModelACallNeedsTheWakeWord() {
+    let state = watchState(FakeMic())
+    state.makeJudge = { nil }
+    state.handsFree = true
+    state.earAuthorized = true
+    state.openEar()
+    #expect(state.earOpen && !state.earJudges && state.ear.judge == nil)
+    state.setHandsFree(false)
 }
 
 // MARK: - Live

@@ -360,7 +360,7 @@ final class AppState: ObservableObject {
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
 
-    @Published var status: ConnectionStatus = .off { didSet { overlay.model.restingText = status.restingWord } }
+    @Published var status: ConnectionStatus = .off { didSet { overlay.model.restingText = restingWord } }
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""
@@ -369,7 +369,25 @@ final class AppState: ObservableObject {
     /// Hands-free (AppState+HandsFree.swift): on, whoever has the microphone.
     @Published var handsFree = false
     /// The microphone is open for the wake word right now.
-    @Published var earOpen = false
+    @Published var earOpen = false {
+        didSet {
+            overlay.model.onCall = earOpen
+            overlay.model.restingText = restingWord
+        }
+    }
+    /// The status at rest: Listening only while the microphone really is open.
+    var restingWord: String { status == .connected && earOpen ? "Listening" : status.restingWord }
+    /// Call mode takes only what starts with the wake word.
+    @Published var callNeedsName: Bool {
+        didSet {
+            defaults.set(callNeedsName, forKey: "callNeedsName")
+            if earOpen { chooseJudge() }
+        }
+    }
+    /// Call mode is telling by itself what is meant for Freefall right now.
+    @Published var earJudges = false
+    /// The on-device filter; replaced in tests.
+    var makeJudge: () -> Addressee.Judge? = Addressee.onDevice
     var earAuthorized = false
     var earGeneration = UUID()
     var earAuthorization = UUID()
@@ -566,6 +584,7 @@ final class AppState: ObservableObject {
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
+        callNeedsName = d.bool(forKey: "callNeedsName")
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? false  // a cursor of its own
         liveVoiceAccepted = d.bool(forKey: "liveVoiceAccepted")
@@ -1019,6 +1038,10 @@ final class AppState: ObservableObject {
     /// What the app does with a session's events. Separate from opening it,
     /// so tests can drive a session that never connects anywhere.
     func wire(_ s: ClientSession) {
+        s.onUserStop = { [weak self, weak s] in
+            guard let self, let s, self.session === s, self.earOpen else { return }
+            self.ear.reset()
+        }
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected

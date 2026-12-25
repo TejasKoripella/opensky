@@ -3,8 +3,9 @@ import FreefallCore
 
 /// Hands-free mode's ear: takes the open microphone, cuts it into utterances,
 /// turns each into text on this Mac and says what to do with it (`WakeGate`).
-/// No audio leaves this Mac, and what was said without the wake word is
-/// dropped as soon as it is read. Main thread only.
+/// With a `judge` (call mode) no wake word is needed: what was meant for
+/// Freefall runs. No audio leaves this Mac, and everything else that was said
+/// is dropped as soon as it is read. Main thread only.
 public final class HandsFreeEar {
     public var onAction: ((WakeGate.Action) -> Void)?
     /// A plain "stop" can interrupt a task. All other requests still
@@ -15,7 +16,13 @@ public final class HandsFreeEar {
     /// Speech recognition keeps failing; the reason, for the user.
     public var onBroken: ((String) -> Void)?
     public var locale: Locale = .current
+    /// Decides without the wake word; nil: only the wake word counts.
+    public var judge: Addressee.Judge?
+    /// Freefall is reading an answer aloud: it must not obey its own voice.
+    public var ownVoice: () -> Bool = { false }
 
+    /// A follow-up ("no, the other one") makes sense this long, in seconds.
+    static let followUp = 20.0
     /// Failures in a row (not "no speech") before giving up.
     static let failureLimit = 4
     /// Seconds of audio one recognition may take.
@@ -31,6 +38,8 @@ public final class HandsFreeEar {
     var job: UUID?
     var jobSince = 0.0
     var failures = 0
+    var ownVoiceAt = -Double.infinity
+    var lastRequest: (text: String, at: Double)?
 
     public init(recognizer: OnDeviceRecognizer) { self.recognizer = recognizer }
 
@@ -41,9 +50,12 @@ public final class HandsFreeEar {
         waiting = []
         job = nil
         failures = 0
+        ownVoiceAt = -Double.infinity
+        lastRequest = nil
     }
 
     public func feed(_ chunk: Data) {
+        if ownVoice() { ownVoiceAt = cutter.time }
         if let said = cutter.feed(chunk) {
             waiting.append(said)
             if waiting.count > Self.backlog { waiting.removeFirst() }
@@ -81,12 +93,38 @@ public final class HandsFreeEar {
         case .success(let text):
             failures = 0
             let action = gate.heard(text, start: said.start, now: cutter.time)
-            if action != .ignore { onAction?(action) }
-            else if WakeWord.isStop(text), allowBareStop() { onAction?(.stop) }
+            if action != .ignore {
+                act(action)
+            } else if WakeWord.isStop(text) {
+                if allowBareStop() { act(.stop) }
+            } else if let judge, said.start > ownVoiceAt + 0.3 {
+                let last = lastRequest.flatMap { said.start - $0.at < Self.followUp ? $0.text : nil }
+                if PlainCommand.matches(text, followUp: last != nil) {
+                    act(.run(text))
+                } else if text.split(whereSeparator: \.isWhitespace).count >= 2 {
+                    job = id  // the next utterance waits its turn
+                    jobSince = cutter.time
+                    Task { [weak self] in
+                        let mine = await judge(text, last)
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.job == id else { return }
+                            self.job = nil
+                            if mine { self.act(.run(text)) }
+                            self.next()
+                        }
+                    }
+                    return
+                }
+            }
         case .failure(let error):
             if !Self.isSilence(error) { failed(error.localizedDescription) }
         }
         next()
+    }
+
+    func act(_ action: WakeGate.Action) {
+        if case .run(let request) = action { lastRequest = (request, cutter.time) }
+        onAction?(action)
     }
 
     func failed(_ why: String) {

@@ -388,8 +388,15 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
+                Toggle(isOn: $state.callNeedsName) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Call mode: only when I say \u{201C}Skydive\u{201D}")
+                        Text("Off: this Mac works out which of what it hears is meant for Freefall, and ignores the rest. That needs macOS 26 and Apple Intelligence; without them, say \u{201C}Skydive\u{201D} first. Turn it on in a busy room.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
-                Text("The microphone stays open in Hands-free and Live. Otherwise it opens while you hold the talk keys. If you unplug the selected microphone, the system default takes over.")
+                Text("The microphone stays open in Call mode and Live. Otherwise it opens while you hold the talk keys. If you unplug the selected microphone, the system default takes over.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {

@@ -110,7 +110,7 @@ public struct StatusIndicator<Pill: View>: View {
             CloudMark(.soft(state), size: Self.cloud, spin: .degrees(turning ? (time * 40).truncatingRemainder(dividingBy: 360) : 0))
                 .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
                 // The cloud swells with the user's voice.
-                .scaleEffect(state == .listening && !still ? 1 + 0.16 * micLevel : 1, anchor: .bottom)
+                .scaleEffect((state == .listening || state == .idle) && !still ? 1 + 0.16 * micLevel : 1, anchor: .bottom)
                 .zIndex(1)
                 .allowsHitTesting(false)
             pill
@@ -124,9 +124,11 @@ public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
     public var time: Double = 0
+    let stop: Bool
     public var onStop: () -> Void
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, stop: Bool? = nil, onStop: @escaping () -> Void) {
+        self.stop = stop ?? (state != .idle)
         self.state = state
         self.text = text
         self.time = time
@@ -136,7 +138,7 @@ public struct LabelPill: View {
     public var body: some View {
         HStack(spacing: 8) {
             labelText
-            if state != .idle {
+            if stop {
                 Button(action: onStop) {
                     ZStack {
                         Circle().fill(Theme.Palette.ink)
@@ -146,11 +148,11 @@ public struct LabelPill: View {
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Stop task")
+                .accessibilityLabel(state == .idle ? "Stop listening" : "Stop task")
             }
         }
         .padding(.leading, 13)
-        .padding(.trailing, state == .idle ? 13 : 6)
+        .padding(.trailing, stop ? 6 : 13)
         .frame(height: 30)
         .background {
             // Solid, so the word reads over any window; the shadow falls from

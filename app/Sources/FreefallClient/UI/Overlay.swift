@@ -220,7 +220,7 @@ struct PillContent: View {
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
             } else {
-                LabelPill(state: model.state, text: model.indicatorText, time: time, onStop: { model.onStop?() })
+                LabelPill(state: model.state, text: model.indicatorText, time: time, stop: model.showsStop, onStop: { model.pressStop() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)
