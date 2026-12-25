@@ -23,12 +23,11 @@ class Mapping:
     origin_y: float
     width_pt: float
     height_pt: float
-    display_id: int = 0
 
     @classmethod
     def for_frame(cls, frame: Frame) -> "Mapping":
         d = frame.display or DisplayGeometry(0, 0.0, 0.0, float(frame.width), float(frame.height), 1.0)
-        return cls(frame.width, frame.height, d.x, d.y, d.width_pt, d.height_pt, d.display_id)
+        return cls(frame.width, frame.height, d.x, d.y, d.width_pt, d.height_pt)
 
     def to_global(self, x: float, y: float) -> tuple[float, float]:
         x = min(max(x, 0), self.shot_w - 1)
@@ -43,6 +42,3 @@ class Mapping:
         if not (0 <= lx < self.width_pt and 0 <= ly < self.height_pt):
             return None
         return int(lx * self.shot_w / self.width_pt), int(ly * self.shot_h / self.height_pt)
-
-    def scale_delta(self, dx: float, dy: float) -> tuple[float, float]:
-        return dx * self.width_pt / self.shot_w, dy * self.height_pt / self.shot_h

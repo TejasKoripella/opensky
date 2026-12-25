@@ -230,7 +230,6 @@ class Agy:
         self._cut = False  # its last turn was stopped after the request was done
         self._stops = 0  # how often a turn was called off
         self.closed = False
-        self.using = ""  # the model, for the panel and the log
 
     # ---------------------------------------------------------------- wire
     async def _start(self) -> None:
@@ -381,8 +380,6 @@ class Agy:
         elif self.model and "model" in options:
             known = ", ".join(str(c.get("name") or c.get("value")) for c in _choices(options["model"]))
             raise ProviderError(f"Antigravity has no model like {self.model!r} on your plan. It has: {known[:300]}")
-        if "model" in options:
-            self.using = str(options["model"].get("currentValue") or "")
         if "thought_level" in options and (value := pick_thinking(options["thought_level"], self.thinking)):
             await self._set(session, options, "thought_level", value)
         self.asked, self.session = 0, session

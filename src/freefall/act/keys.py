@@ -196,7 +196,7 @@ def parse_combo(combo: str) -> list[str] | None:
         if n is None:
             return None
         keys.append(n)
-    return keys or None
+    return keys
 
 
 def flags_for(keys: list[str] | set[str]) -> int:

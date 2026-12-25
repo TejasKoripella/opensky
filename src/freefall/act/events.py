@@ -137,7 +137,7 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
     if v == "press":
         keys = a["keys"]
         mods = [k for k in keys if k in MODIFIERS]
-        mains = [k for k in keys if k not in MODIFIERS] or []
+        mains = [k for k in keys if k not in MODIFIERS]
         flags = f | flags_for(mods)
         evs = []
         acc = f

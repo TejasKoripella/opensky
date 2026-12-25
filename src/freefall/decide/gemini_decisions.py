@@ -143,7 +143,6 @@ class GeminiDecider:
         self.api_key = api_key
         self.base_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         self.name = f"gemini-decision:{self.model}"
-        self.input_tokens = 0  # running total, for cost reports
 
     async def decide(self, questions, *, text="", images=(), state=None):
         if not questions:
@@ -177,9 +176,6 @@ class GeminiDecider:
             result = answers(questions, rows(questions, reply), self.name, start)
         except (ValueError, TypeError, RecursionError):
             raise MalformedDecision("Gemini Decisions sent no usable answers") from None
-        usage = reply.get("usage") if isinstance(reply, dict) else None
-        if isinstance(usage, dict) and isinstance(usage.get("total_input_tokens"), int):
-            self.input_tokens += usage["total_input_tokens"]
         return result
 
 

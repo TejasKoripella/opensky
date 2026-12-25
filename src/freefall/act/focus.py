@@ -24,7 +24,7 @@ import re
 import subprocess
 import sys
 import time
-from typing import Callable, Protocol
+from typing import Protocol
 
 LSAPPINFO = "/usr/bin/lsappinfo"
 OPEN = "/usr/bin/open"
@@ -113,13 +113,7 @@ class MacFrontApp:
         return done.returncode == 0
 
 
-def bring_to_front(
-    front: FrontApp,
-    pid: int,
-    timeout_s: float = REFOCUS_TIMEOUT_S,
-    poll_s: float = REFOCUS_POLL_S,
-    sleep: Callable[[float], None] = time.sleep,
-) -> str | None:
+def bring_to_front(front: FrontApp, pid: int) -> str | None:
     """Bring `pid` to the front and wait until it is frontmost. Returns how it
     got there ("already", "activate", "open") only once the frontmost app has
     been read back as `pid`; None if it never was (activation declined or not
@@ -128,8 +122,8 @@ def bring_to_front(
         return "already"
 
     def read_back() -> bool:
-        for _ in range(max(1, round(timeout_s / poll_s))):
-            sleep(poll_s)
+        for _ in range(max(1, round(REFOCUS_TIMEOUT_S / REFOCUS_POLL_S))):
+            time.sleep(REFOCUS_POLL_S)
             if front.front_pid() == pid:
                 return True
         return False
