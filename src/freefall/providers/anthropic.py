@@ -61,6 +61,7 @@ class AnthropicProvider:
         self.timing = StreamTiming()
         headers = {"x-api-key": self._key, "anthropic-version": API_VERSION, "content-type": "application/json"}
         payload = build_payload(self.model, messages, images, max_tokens)
+        stopped = False
         async for ev in sse_json(
             f"{self.base_url}/messages",
             headers=headers,
@@ -68,6 +69,7 @@ class AnthropicProvider:
             timing=self.timing,
             base_url=self.base_url,
             model_spec=self.name,
+            last="message_stop",
         ):
             kind = ev.get("type")
             if kind == "content_block_delta":
@@ -98,8 +100,9 @@ class AnthropicProvider:
                 raise ProviderError(f"Anthropic error: {ev.get('error', {}).get('type', 'unknown')}")
             elif kind == "message_stop":
                 self.timing.mark_done()
-                return
-        raise ProviderError("Anthropic stream ended before message_stop")
+                stopped = True  # sse_json ends here, once the connection is free
+        if not stopped:
+            raise ProviderError("Anthropic stream ended before message_stop")
 
 
 def create(model: str, config) -> AnthropicProvider:
