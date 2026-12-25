@@ -171,6 +171,11 @@ class OpenAITranscription:
         return (_reply(resp).get("text") or "").strip()
 
 
+def _is_thinking_error(body: bytes) -> bool:
+    text = body.decode("utf-8", errors="replace").lower()
+    return any(tok in text for tok in ("thinkingconfig", "thinkinglevel", "thinkingbudget", "thinking"))
+
+
 class GeminiTranscription:
     _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
     _MAX_OUTPUT_TOKENS = 256
@@ -230,19 +235,24 @@ class GeminiTranscription:
         t0 = time.perf_counter()
         resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
         retried = False
-        if resp.status_code == 400 and payload["generationConfig"].pop("thinkingConfig", None) is not None:
+        if (
+            resp.status_code == 400
+            and _is_thinking_error(resp.content)
+            and payload["generationConfig"].pop("thinkingConfig", None) is not None
+        ):
             payload["generationConfig"]["maxOutputTokens"] = self._MAX_OUTPUT_TOKENS
             retried = True
             resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
         self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
+        data = _reply(resp)
         if retried:
             self.thinking = None
             self._thinking_rejected = True
         parts = [
             part.get("text", "")
-            for cand in _reply(resp).get("candidates", [])
+            for cand in data.get("candidates", [])
             for part in cand.get("content", {}).get("parts", [])
             if part.get("text") and not part.get("thought")
         ]

@@ -131,7 +131,7 @@ class GeminiSTTThinkingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[2]["generationConfig"], {"temperature": 0.0, "maxOutputTokens": 256})
         self.assertIsNone(stt.thinking)
 
-    async def test_http_400_persisting_after_retry_raises_without_sticky_disable(self):
+    async def test_http_400_unrelated_error_does_not_retry_or_disable_thinking(self):
         seen: list[dict] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -147,8 +147,46 @@ class GeminiSTTThinkingTests(unittest.IsolatedAsyncioTestCase):
                 await stt.transcribe(_PCM, 16000)
 
         self.assertIn("STT HTTP 400", str(ctx.exception))
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(seen), 1)
         self.assertEqual(stt.thinking, {"thinkingLevel": "minimal"})
+
+    async def test_malformed_200_after_thinking_400_does_not_commit_sticky_fallback(self):
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            seen.append(body)
+            if "thinkingConfig" in body["generationConfig"]:
+                return httpx.Response(400, json={"error": {"message": "Unknown field thinkingConfig"}})
+            return httpx.Response(200, content=b"not-valid-json")
+
+        pooled = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        self.addAsyncCleanup(pooled.aclose)
+
+        stt = GeminiTranscription("gemini-4-flash-custom", "test-key", _BASE_URL)
+        with mock.patch.object(stt_mod, "client", return_value=pooled):
+            with self.assertRaises(RuntimeError):
+                await stt.transcribe(_PCM, 16000)
+
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(stt.thinking, {"thinkingLevel": "low"})
+        self.assertFalse(stt._thinking_rejected)
+
+    async def test_model_without_default_thinking_omits_thinking_config_with_headroom(self):
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return _ok_reply("pro transcript")
+
+        stt, text = await self._run_transcribe("gemini-2.5-pro", handler)
+        self.assertEqual(text, "pro transcript")
+        self.assertIsNone(stt.thinking)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(
+            seen[0]["generationConfig"],
+            {"temperature": 0.0, "maxOutputTokens": 256 + THINKING_HEADROOM},
+        )
 
     async def test_non_400_error_does_not_retry(self):
         seen: list[dict] = []
