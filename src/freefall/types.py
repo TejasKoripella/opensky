@@ -55,7 +55,12 @@ class Frame:
         return "image/jpeg"
 
     def b64(self) -> str:
-        return base64.b64encode(self.jpeg).decode("ascii")
+        cached = self.__dict__.get("_b64_cache")
+        if cached is not None and cached[0] is self.jpeg:
+            return cached[1]
+        encoded = base64.b64encode(self.jpeg).decode("ascii")
+        self.__dict__["_b64_cache"] = (self.jpeg, encoded)
+        return encoded
 
     def data_url(self) -> str:
         return f"data:image/jpeg;base64,{self.b64()}"
