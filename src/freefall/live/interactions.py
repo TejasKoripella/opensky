@@ -49,6 +49,7 @@ from ..providers.base import ProviderError
 from ..redact import redact
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage, resample_pcm16
+from .link import LiveConnection, reconnect_delays
 
 DEFAULT_MODEL = "gemini-live-duplex-1"
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -187,6 +188,7 @@ class GeminiInteractionsBackend:
             additional_headers={"x-goog-api-key": self._key},
             max_size=16 << 20,
             proxy=ws_proxy(self.url),
+            create_connection=LiveConnection,
         )
         self._ws = await self._cm.__aenter__()
 
@@ -229,7 +231,7 @@ class GeminiInteractionsBackend:
         if not self.interaction_id or self._closed:
             return False
         self._ready.clear()
-        for delay in RECONNECT_DELAYS_S:
+        for delay in reconnect_delays(self._ws, RECONNECT_DELAYS_S):
             await self._drop_socket()
             await asyncio.sleep(delay)
             try:

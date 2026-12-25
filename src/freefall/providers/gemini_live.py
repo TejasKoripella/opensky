@@ -21,7 +21,7 @@ from typing import Any, AsyncIterator, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
 import certifi
-from websockets.asyncio.client import connect
+from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed
 
 from ..config import ws_proxy
@@ -36,6 +36,7 @@ DEFAULT_AUDIO_SAMPLE_RATE = 16_000
 MAX_VIDEO_FPS = 1.0
 RESUMPTION_HANDLE_TTL_S = 2 * 60 * 60  # 2 hours per Gemini Live API docs
 DEFAULT_RECV_TIMEOUT_S = 60.0
+OLD_SOCKET_CLOSE_S = 1.0  # the user's voice waits while the old socket closes
 
 
 def build_ws_url(base_url: str = DEFAULT_BASE_URL) -> str:
@@ -205,6 +206,8 @@ class GeminiLiveSession:
     barge-in cancel, context compression, and automatic session resumption.
     """
 
+    connection_class: type[ClientConnection] | None = None  # None: the websockets default
+
     def __init__(
         self,
         *,
@@ -259,6 +262,7 @@ class GeminiLiveSession:
             ssl=ssl_ctx,
             additional_headers={"x-goog-api-key": self._key},
             proxy=ws_proxy(url),
+            create_connection=self.connection_class,
         )
         self._ws = await self._ws_cm.__aenter__()
         try:
@@ -383,7 +387,8 @@ class GeminiLiveSession:
         self._ws = None
         if cm is not None:
             try:
-                await cm.__aexit__(None, None, None)
+                async with asyncio.timeout(OLD_SOCKET_CLOSE_S):
+                    await cm.__aexit__(None, None, None)
             except Exception:
                 pass
         self.state.reconnect_count += 1
