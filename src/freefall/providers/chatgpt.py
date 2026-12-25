@@ -51,6 +51,7 @@ import atexit
 import json
 import os
 import re
+import signal
 import subprocess
 from collections import deque
 from contextlib import aclosing
@@ -534,6 +535,20 @@ async def verify_no_mcp(client: "CodexClient", disabled: set[str]) -> None:
 
 
 # ---------------------------------------------------------------------- transport
+class FrozenError(ProviderError):
+    """The program stopped reading before it had this whole message, and was
+    ended. It cannot have acted on the message, so it may be sent to a new one."""
+
+
+# Requests that begin work. One is filled up with spaces (JSON allows them) to
+# more than two pipes hold, so it is only sent once the program really reads:
+# a short one would fit the pipe of a frozen program and look delivered. Two,
+# because a program stopped while it waits for input still takes one pipeful.
+_STARTS = frozenset({"thread/start", "turn/start", "session/new", "session/prompt"})
+_MORE_THAN_A_PIPE = 2 * 65536 + 4096
+_CHUNK = 16384  # Windows reports a write only when all of it was read
+
+
 class Transport:
     """One JSON-RPC peer: newline-delimited JSON objects."""
 
@@ -566,12 +581,19 @@ def _kill_leftovers() -> None:
 class ProcessTransport(Transport):
     """Runs the Codex CLI as a child process and speaks JSON-RPC on its stdio."""
 
+    # A local program that takes nothing from its pipe and says nothing for
+    # this long is frozen, however slow the network is.
+    stall_s = 5.0
+
     def __init__(self, argv: list[str], cwd: str | None = None, env: dict[str, str] | None = None):
         self.argv, self.cwd = argv, cwd
         self.env = child_env(argv[0]) if env is None else env
         self.proc: asyncio.subprocess.Process | None = None
         self._err: deque[str] = deque(maxlen=20)
         self._err_task: asyncio.Task | None = None
+        self._sending = asyncio.Lock()  # one message at a time: they go out in pieces
+        self._heard = 0  # messages the program has written
+        self._frozen = False
 
     async def start(self) -> None:
         try:
@@ -583,10 +605,13 @@ class ProcessTransport(Transport):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=32 * 1024 * 1024,
+                start_new_session=True,  # its own group, so what it started ends with it (_kill)
                 **_NO_WINDOW,
             )
         except OSError as exc:
             raise ProviderError(f"could not start the Codex CLI ({exc.strerror or exc})") from exc
+        assert self.proc.stdin
+        self.proc.stdin.transport.set_write_buffer_limits(high=0)  # drain() waits until the pipe has it all
         _LIVE_PIDS.add(self.proc.pid)
         self._err_task = asyncio.create_task(self._drain_stderr())
 
@@ -599,13 +624,68 @@ class ProcessTransport(Transport):
         return " | ".join(list(self._err)[-3:])[-400:]
 
     async def send(self, msg: dict) -> None:
-        if not self.proc or not self.proc.stdin or self.proc.stdin.is_closing():
-            raise ProviderError("the Codex CLI is not running")
-        self.proc.stdin.write((json.dumps(msg, separators=(",", ":")) + "\n").encode())
+        data = json.dumps(msg, separators=(",", ":")).encode()
+        if msg.get("method") in _STARTS:
+            data = data.ljust(_MORE_THAN_A_PIPE)
+        data += b"\n"
+        async with self._sending:
+            if self._frozen:
+                raise FrozenError("the Codex CLI stopped responding")
+            if not self.proc or not self.proc.stdin or self.proc.stdin.is_closing():
+                raise ProviderError("the Codex CLI is not running")
+            pipe, sent = self.proc.stdin, 0
+            try:
+                while sent < len(data):
+                    if pipe.is_closing():
+                        raise ProviderError("the Codex CLI closed its input")
+                    pipe.write(data[sent : sent + _CHUNK])
+                    sent += _CHUNK
+                    await self._taken(pipe)
+            except (BrokenPipeError, ConnectionResetError) as exc:
+                raise ProviderError("the Codex CLI closed its input") from exc
+            except asyncio.CancelledError:
+                if sent < len(data) and not pipe.is_closing():
+                    pipe.write(data[sent:])  # never half a line: the next message would join it
+                raise
+
+    async def _taken(self, pipe: asyncio.StreamWriter) -> None:
+        """Wait until the pipe has all that was written. No limit while the
+        program goes on reading or writing; without either it is ended."""
+        looks, quiet = 10, 0
+        before = (pipe.transport.get_write_buffer_size(), self._heard)
+        while True:
+            try:
+                async with asyncio.timeout(self.stall_s / looks):
+                    return await pipe.drain()
+            except TimeoutError:
+                pass
+            now = (pipe.transport.get_write_buffer_size(), self._heard)
+            # Looks are counted, not time: a computer that slept, or a loop
+            # that was held up, gives the program its full chance again.
+            quiet = quiet + 1 if now == before else 0
+            before = now
+            if quiet >= looks:
+                self._frozen = True
+                self._kill()
+                raise FrozenError("the Codex CLI stopped responding")
+
+    def _kill(self) -> None:
+        """End the program now, with what it started (an npm `codex` is a script
+        that runs the real one). A frozen one does not notice a polite request."""
+        p = self.proc
+        if p is None or p.returncode is not None:
+            return
         try:
-            await self.proc.stdin.drain()
-        except (BrokenPipeError, ConnectionResetError) as exc:
-            raise ProviderError("the Codex CLI closed its input") from exc
+            if WINDOWS:
+                p.kill()
+            else:
+                os.killpg(p.pid, signal.SIGKILL)  # start_new_session: its pid names its group
+        except OSError:
+            try:
+                p.kill()
+            except OSError:
+                pass
+        _LIVE_PIDS.discard(p.pid)
 
     async def recv(self) -> dict | None:
         assert self.proc and self.proc.stdout
@@ -621,6 +701,7 @@ class ProcessTransport(Transport):
             except ValueError:
                 continue
             if isinstance(msg, dict):
+                self._heard += 1
                 return msg
 
     async def close(self) -> None:
@@ -634,11 +715,8 @@ class ProcessTransport(Transport):
                 async with asyncio.timeout(2):
                     await p.wait()
             except (TimeoutError, ProcessLookupError, OSError):
-                try:
-                    p.kill()
-                    await p.wait()
-                except ProcessLookupError:
-                    pass
+                self._kill()
+                await p.wait()
         _LIVE_PIDS.discard(p.pid)
         if self._err_task:
             self._err_task.cancel()
@@ -656,6 +734,7 @@ class CodexClient:
         self._threads: dict[str, asyncio.Queue] = {}
         self._reader: asyncio.Task | None = None
         self.closed = False
+        self.frozen = False  # ended because it had stopped reading
         self.account: dict | None = None
         self.loop = asyncio.get_running_loop()
 
@@ -704,22 +783,34 @@ class CodexClient:
     async def _refuse(self, msg: dict) -> None:
         await self.reply(msg, error={"code": -32601, "message": "not supported by Freefall"})
 
+    async def _send(self, msg: dict) -> None:
+        try:
+            await self.t.send(msg)
+        except FrozenError:
+            self.frozen = self.closed = True  # the next request starts another
+            if self._reader:
+                self._reader.cancel()  # tells everyone who still waits for this one
+            raise
+
     async def request(self, method: str, params: dict, timeout: float = 60) -> Any:
+        if self.frozen:
+            raise FrozenError("the Codex CLI stopped responding")
         if self.closed:
             raise ProviderError("the Codex CLI is not running")
         self._next += 1
         rid = self._next
         fut = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
-        await self.t.send({"method": method, "id": rid, "params": params})
         try:
+            await self._send({"method": method, "id": rid, "params": params})
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
             # cancel that lands as the reply arrives (see stream()).
             async with asyncio.timeout(timeout):
                 msg = await fut
         except TimeoutError as exc:
-            self._pending.pop(rid, None)
             raise ProviderError(f"the Codex CLI did not answer {method} in {timeout:.0f} s") from exc
+        finally:
+            self._pending.pop(rid, None)
         if "error" in msg:
             err = msg["error"] if isinstance(msg["error"], dict) else {}
             raise ProviderError(codex_error(f"Codex {method} failed", err, None))
@@ -729,7 +820,7 @@ class CodexClient:
         body: dict[str, Any] = {"id": request["id"]}
         body.update({"error": error} if error is not None else {"result": result})
         try:
-            await self.t.send(body)
+            await self._send(body)
         except ProviderError:
             pass
 
@@ -1131,10 +1222,18 @@ class ChatGPTProvider:
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
-        lines = self._stream_tool(messages, images) if self.lines == "tool" else self._stream_text(messages, images)
-        async with aclosing(lines):
-            async for delta in lines:
-                yield delta
+        for again in (True, False):
+            lines = self._stream_tool(messages, images) if self.lines == "tool" else self._stream_text(messages, images)
+            try:
+                async with aclosing(lines):
+                    async for delta in lines:
+                        yield delta
+                return
+            except FrozenError:
+                # Only thread/start and turn/start raise it, so nothing was
+                # accepted or passed on yet: once more, with a new Codex.
+                if not again:
+                    raise
 
     # ------------------------------------------------------------- tool mode
     async def _stream_tool(self, messages: list[Message], images: Sequence[Frame]) -> AsyncIterator[str]:
