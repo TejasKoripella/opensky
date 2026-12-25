@@ -604,6 +604,29 @@ class BroadDecisionAudit(unittest.TestCase):
                 if cat == "amount" and title == "Transfer amount" and " " in text:
                     self.assertEqual(v_after.action, "confirm")
 
+    def test_seven_ask_to_allow_cases_also_allow_without_select_all(self):
+        """Every case that changed from ask to allow already allows without
+        select-all (same as main when a field is empty and skips select-all)."""
+        seven = [
+            ("macos", "AXTextField", "Phone", "555 010 1234"),
+            ("macos", "AXTextField", "Street address", "12 Hill Road"),
+            ("macos", "AXTextField", "Email", "ann at example"),
+            ("windows", "field", "Full name", "Ann Lee"),
+            ("windows", "field", "Phone", "555 010 1234"),
+            ("windows", "field", "Street address", "12 Hill Road"),
+            ("macos", "AXSearchField", "Search phone", "555 010 1234"),
+        ]
+        for platform, role, title, text in seven:
+            with self.subTest(platform=platform, role=role, title=title, text=text):
+                el = {"role": role, "title": title, "x": 200, "y": 60, "w": 400, "h": 30}
+                brain, gate = _make_brain(platform=platform)
+                _p, _fc, click, _sel, typed = _fill_parts(brain, el, text, platform=platform)
+                brain._plan(click)
+                # No select-all in between: matches unmodified main on an empty field.
+                plan = brain._plan(typed)
+                v = asyncio.run(gate.assess(typed, None, f"Task: {brain.task}", **plan))
+                self.assertEqual(v.action, "allow")
+
 
 class SelectAllRestrictions(unittest.TestCase):
     """Only the brain's own select-all directly after its own click on that
@@ -977,6 +1000,166 @@ class FocusJumpProtection(unittest.TestCase):
                     ok_j = asyncio.run(brain_j._press_found(cmd_j, timing_j, t_p, Match(t_p.elements[1], 1)))
                     self.assertFalse(ok_j)
                     self.assertNotIn("type", [c.verb for c in sink_j.ran])
+
+    def test_mac_client_real_shapes_do_not_false_alarm(self):
+        """Shapes the real Mac client sends (LiveSupport.swift collect + focus):
+        1. id-only field inside a named container (table has id only, focus
+           falls back to ancestor name);
+        2. dialog text that changes (counter/timer), or a field with
+           layer='dialog'/'sheet' whose table entry omits dialog text;
+        3. stale focus report within FOCUS_REPORT_LAG_S still naming the
+           pre-click focus on a slow app.
+        All three must complete legitimate fills, while real jumps still stop."""
+        # 1. ID-only field inside a named container ("Shipping").
+        # LiveSupport.swift `collect`: `unnamed` is false when `id` is non-empty,
+        # so `ancestor` is nil; `focus` ignores `id` and falls back to "Shipping".
+        t_id = _table([{"n": 1, "role": "AXTextField", "id": "city-input", "x": 200, "y": 100, "w": 300, "h": 30}])
+        el_id = t_id.elements[1]
+
+        def on_exec_id(cmd, s):
+            if cmd.verb == "click":
+                s.state["ax_focus"] = {"role": "AXTextField", "title": "Shipping", "after_cmd": s.cmd_id}
+
+        brain_id, _s_id, sink_id, _g_id = _make_session_brain(platform="macos", elements=None, on_exec=on_exec_id)
+        cmd_id = parse_late('fill "city-input" "San Francisco"')
+        timing_id = ActionTiming(1, 0, cmd_id.raw, 0.0, 0.0, 0.0, 0.0, 0.0, extra={"waited_ms": 0.0})
+        self.assertTrue(asyncio.run(brain_id._press_found(cmd_id, timing_id, t_id, Match(el_id, 1))))
+        self.assertEqual([c.verb for c in sink_id.ran], ["click", "press", "type"])
+
+        # Same id-only field still stops if focus jumps to a button, password or new dialog.
+        for label, bad_focus in (
+            ("button", {"role": "AXButton", "title": "Shipping"}),
+            ("password", {"role": "AXSecureTextField"}),
+            ("new_dialog", {"role": "AXTextField", "title": "Shipping", "context": "Confirm?"}),
+        ):
+            with self.subTest(id_only_jump=label):
+
+                def on_exec_bad(cmd, s, bf=bad_focus):
+                    if cmd.verb == "click":
+                        s.state["ax_focus"] = {**bf, "after_cmd": s.cmd_id}
+
+                b_bad, _sb, sink_b, _gb = _make_session_brain(platform="macos", elements=None, on_exec=on_exec_bad)
+                self.assertFalse(asyncio.run(b_bad._press_found(cmd_id, timing_id, t_id, Match(el_id, 1))))
+                self.assertNotIn("type", [c.verb for c in sink_b.ran])
+
+        # 2a. Dialog text that changes (e.g. "12 left" -> "11 left" character counter).
+        t_dlg = _table(
+            [
+                {
+                    "n": 1,
+                    "role": "AXTextField",
+                    "title": "Bio",
+                    "dialog": "Edit profile — 12 left",
+                    "layer": "dialog",
+                    "x": 200,
+                    "y": 100,
+                    "w": 300,
+                    "h": 30,
+                }
+            ]
+        )
+        el_dlg = t_dlg.elements[1]
+
+        def on_exec_dlg(cmd, s):
+            if cmd.verb == "click":
+                s.state["ax_focus"] = {
+                    "role": "AXTextField",
+                    "title": "Bio",
+                    "context": "Edit profile — 11 left",
+                    "after_cmd": s.cmd_id,
+                }
+
+        b_dlg, _sd, sink_d, _gd = _make_session_brain(platform="macos", elements=None, on_exec=on_exec_dlg)
+        cmd_dlg = parse_late('fill "Bio" "Hello world"')
+        timing_dlg = ActionTiming(1, 0, cmd_dlg.raw, 0.0, 0.0, 0.0, 0.0, 0.0, extra={"waited_ms": 0.0})
+        self.assertTrue(asyncio.run(b_dlg._press_found(cmd_dlg, timing_dlg, t_dlg, Match(el_dlg, 1))))
+        self.assertEqual([c.verb for c in sink_d.ran], ["click", "press", "type"])
+
+        # 2b. Table entry has layer="dialog" (or "sheet") without dialog text,
+        # while ax_focus includes dialog context.
+        for layer in ("dialog", "sheet"):
+            with self.subTest(layer_without_dialog_text=layer):
+                t_ly = _table(
+                    [
+                        {
+                            "n": 1,
+                            "role": "AXTextField",
+                            "title": "Note",
+                            "layer": layer,
+                            "x": 200,
+                            "y": 100,
+                            "w": 300,
+                            "h": 30,
+                        }
+                    ]
+                )
+                el_ly = t_ly.elements[1]
+
+                def on_exec_ly(cmd, s):
+                    if cmd.verb == "click":
+                        s.state["ax_focus"] = {
+                            "role": "AXTextField",
+                            "title": "Note",
+                            "context": "Edit note",
+                            "after_cmd": s.cmd_id,
+                        }
+
+                b_ly, _sly, sink_ly, _gly = _make_session_brain(platform="macos", elements=None, on_exec=on_exec_ly)
+                cmd_ly = parse_late('fill "Note" "Hello world"')
+                timing_ly = ActionTiming(1, 0, cmd_ly.raw, 0.0, 0.0, 0.0, 0.0, 0.0, extra={"waited_ms": 0.0})
+                self.assertTrue(asyncio.run(b_ly._press_found(cmd_ly, timing_ly, t_ly, Match(el_ly, 1))))
+                self.assertEqual([c.verb for c in sink_ly.ran], ["click", "press", "type"])
+
+        # 3a. Stale report from a slow app: before click focus was "First name";
+        # immediately after click (< 1.2 s) ax_focus still names "First name".
+        t_phone = _table([{"n": 1, "role": "AXTextField", "title": "Phone", "x": 200, "y": 100, "w": 300, "h": 30}])
+        el_phone = t_phone.elements[1]
+        cmd_phone = parse_late('fill "Phone" "555 010 1234"')
+        timing_phone = ActionTiming(1, 0, cmd_phone.raw, 0.0, 0.0, 0.0, 0.0, 0.0, extra={"waited_ms": 0.0})
+        asked_stale: list[str] = []
+
+        async def record_stale_ask(cmd, verdict):
+            asked_stale.append(verdict.reason)
+            return True
+
+        def on_exec_stale(cmd, s):
+            if cmd.verb == "click":
+                s.state["ax_focus"] = {"role": "AXTextField", "title": "First name", "after_cmd": s.cmd_id}
+                s.state_t = s.focus_moved_t + 0.05  # within FOCUS_REPORT_LAG_S
+
+        b_st, s_st, sink_st, _g_st = _make_session_brain(
+            platform="macos", elements=None, confirm=record_stale_ask, on_exec=on_exec_stale
+        )
+        s_st.state["ax_focus"] = {"role": "AXTextField", "title": "First name"}
+        self.assertTrue(asyncio.run(b_st._press_found(cmd_phone, timing_phone, t_phone, Match(el_phone, 1))))
+        self.assertEqual([c.verb for c in sink_st.ran], ["click", "press", "type"])
+        self.assertEqual(asked_stale, [])
+
+        # 3b. Same pre-click focus confirmed by a SECOND report after select-all
+        # (after_cmd > click serial) -> stops before typing.
+        def on_exec_confirmed_stuck(cmd, s):
+            if cmd.verb in ("click", "press"):
+                s.state["ax_focus"] = {"role": "AXTextField", "title": "First name", "after_cmd": s.cmd_id}
+                s.state_t = s.focus_moved_t + 0.05
+
+        b_st2, s_st2, sink_st2, _g_st2 = _make_session_brain(
+            platform="macos", elements=None, on_exec=on_exec_confirmed_stuck
+        )
+        s_st2.state["ax_focus"] = {"role": "AXTextField", "title": "First name"}
+        self.assertFalse(asyncio.run(b_st2._press_found(cmd_phone, timing_phone, t_phone, Match(el_phone, 1))))
+        self.assertNotIn("type", [c.verb for c in sink_st2.ran])
+
+        # 3c. Pre-click focus was a password field and report after click STILL
+        # says password field -> never ignored as stale; stops before typing.
+        def on_exec_pw_stuck(cmd, s):
+            if cmd.verb == "click":
+                s.state["ax_focus"] = {"role": "AXSecureTextField", "after_cmd": s.cmd_id}
+                s.state_t = s.focus_moved_t + 0.05
+
+        b_pw, s_pw, sink_pw, _g_pw = _make_session_brain(platform="macos", elements=None, on_exec=on_exec_pw_stuck)
+        s_pw.state["ax_focus"] = {"role": "AXSecureTextField"}
+        self.assertFalse(asyncio.run(b_pw._press_found(cmd_phone, timing_phone, t_phone, Match(el_phone, 1))))
+        self.assertNotIn("type", [c.verb for c in sink_pw.ran])
 
 
 if __name__ == "__main__":

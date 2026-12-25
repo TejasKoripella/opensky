@@ -216,18 +216,24 @@ TEXT_ROLES = {
     "password",
     "password text",
 }
+# Attributes that client focus reports (`AXSearch.focus`) read directly on the
+# element. When an element has none of these (for example an `id`-only web
+# input), `AXSearch.focus` falls back to a named ancestor that the element
+# table omits, so name comparison is "cannot tell", not "moved".
+_OWN_NAME_KEYS = ("title", "label", "placeholder", "help")
 
 
 def _same_focus(reported: dict, expected: dict) -> bool:
     """Whether a client focus report still names the clicked field `expected`.
-    False on any sign that focus moved: a non-text role (e.g. a dialog button),
-    a password field when the clicked field was not one, a new dialog around it,
-    a different bounding box, or a different field name."""
+    False only on a clear sign that focus moved: a non-text role (e.g. a dialog
+    button), a password field when the clicked field was not one, a newly opened
+    dialog around focus that was not there at the click, a different bounding
+    box, or a different explicit own name."""
     if reported.get("role") not in TEXT_ROLES:
         return False
     if secure_field(reported) and not secure_field(expected):
         return False
-    if (d := element_dialog(reported)) and d != element_dialog(expected):
+    if element_dialog(reported) and not element_dialog(expected) and expected.get("layer") not in ("dialog", "sheet"):
         return False
     if all(isinstance(reported.get(k), (int, float)) for k in ("x", "y", "w", "h")) and all(
         isinstance(expected.get(k), (int, float)) for k in ("x", "y", "w", "h")
@@ -238,9 +244,11 @@ def _same_focus(reported: dict, expected: dict) -> bool:
         ):
             return False
     rname = element_name(reported)
-    enames = [n.casefold() for n in element_names(expected)]
-    if rname and enames and rname.casefold() not in enames:
-        return False
+    own = [v.strip().casefold() for k in _OWN_NAME_KEYS if isinstance(v := expected.get(k), str) and v.strip()]
+    if rname and own:
+        rn = rname.casefold()
+        if not any(rn == n or (len(rn) >= 40 and n.startswith(rn)) for n in own):
+            return False
     return True
 
 
@@ -3421,6 +3429,7 @@ class Brain:
         if holds == "elsewhere":
             return "unfocused"
         if holds == "same" and not cmd.args["text"].endswith("\n"):
+            self._fill_clicked = None
             todo.clear()  # it says so already
         elif holds not in ("empty", "lines") and el.get("role") not in LONG_TEXT_ROLES:
             todo.clear()
@@ -3541,65 +3550,55 @@ class Brain:
             moved, tries_left, doubt, before = False, TYPE_AGAIN, "ok", len(self.confirmed)
             before_typing = frame
             todo, i = deque(self._as_commands(cmd, table, m)), -1
-            try:
-                while todo:
-                    line, i = todo.popleft(), i + 1
-                    if cmd.verb == "fill" and i > 0 and await self._focus_lost(m.el, table, step=i):
-                        self._focus = None
-                        self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "unfocused")
+            while todo:
+                line, i = todo.popleft(), i + 1
+                if cmd.verb == "fill" and i > 0 and await self._focus_lost(m.el, table, step=i):
+                    self._focus = self._fill_clicked = None
+                    self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "unfocused")
+                    return False
+                if line.verb == "type" and self._silent_field:
+                    before_typing = await self._picture_now()
+                if i:
+                    t = replace(timing, extra={})
+                self._late_line, self._late_retry = cmd.raw, tries > 0 and i == 0
+                try:
+                    await self._dispatch(line, t, frame)
+                finally:
+                    self._late_line, self._late_retry = None, False
+                if t.extra.get("error") == "stale_target" and tries > 0 and i == 0 and self._refused_turn == refused:
+                    moved = True
+                    break
+                if t.extra.get("error") or t.extra.get("verdict") == "deny" or t.extra.get("skipped"):
+                    self._late_failed = True  # what follows was planned on this having worked
+                    return False
+                self._turn_mutated = True
+                if self._stopping() or self._refused_turn != refused:
+                    return False
+                if cmd.verb != "fill" or self.elements is not None:
+                    continue
+                if line.verb == "click":
+                    why = await self._make_ready(cmd, m.el, todo)
+                    if why:
+                        if why == "unfocused":
+                            self._focus = self._fill_clicked = None
+                        self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), why)
                         return False
-                    if line.verb == "type" and self._silent_field:
-                        before_typing = await self._picture_now()
-                    if i:
-                        t = replace(timing, extra={})
-                    self._late_line, self._late_retry = cmd.raw, tries > 0 and i == 0
-                    try:
-                        await self._dispatch(line, t, frame)
-                    finally:
-                        self._late_line, self._late_retry = None, False
-                    if (
-                        t.extra.get("error") == "stale_target"
-                        and tries > 0
-                        and i == 0
-                        and self._refused_turn == refused
-                    ):
-                        moved = True
-                        break
-                    if t.extra.get("error") or t.extra.get("verdict") == "deny" or t.extra.get("skipped"):
-                        self._late_failed = True  # what follows was planned on this having worked
+                elif line.verb == "type" and (how := await self._lost(cmd, m.el, before_typing)):
+                    if await self.field_ready(m.el, cmd.args["text"]) == "elsewhere":
+                        # A box for one digit hands the keyboard to the next one:
+                        # selecting and typing again would change that one.
+                        doubt = "sent, then the keyboard went on to something else: look whether it is right"
+                    elif tries_left and not (how == "unseen" and tries_left < TYPE_AGAIN):
+                        # The app was not ready and swallowed the keys: once more.
+                        tries_left -= 1
+                        self._log("typed_again", how=how)
+                        todo.extend(self._instead(cmd, m.el))
+                    elif how == "unseen":
+                        doubt = "sent, but nothing in the field looks different"
+                    elif how == "empty":  # an app may write it its own way, or show it late
+                        self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "untyped")
                         return False
-                    self._turn_mutated = True
-                    if self._stopping() or self._refused_turn != refused:
-                        return False
-                    if cmd.verb == "fill" and i == 0:
-                        self._note_fill_click()
-                    if cmd.verb != "fill" or self.elements is not None:
-                        continue
-                    if line.verb == "click":
-                        why = await self._make_ready(cmd, m.el, todo)
-                        if why:
-                            if why == "unfocused":
-                                self._focus = None
-                            self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), why)
-                            return False
-                    elif line.verb == "type" and (how := await self._lost(cmd, m.el, before_typing)):
-                        if await self.field_ready(m.el, cmd.args["text"]) == "elsewhere":
-                            # A box for one digit hands the keyboard to the next one:
-                            # selecting and typing again would change that one.
-                            doubt = "sent, then the keyboard went on to something else: look whether it is right"
-                        elif tries_left and not (how == "unseen" and tries_left < TYPE_AGAIN):
-                            # The app was not ready and swallowed the keys: once more.
-                            tries_left -= 1
-                            self._log("typed_again", how=how)
-                            todo.extend(self._instead(cmd, m.el))
-                        elif how == "unseen":
-                            doubt = "sent, but nothing in the field looks different"
-                        elif how == "empty":  # an app may write it its own way, or show it late
-                            self._late_missed(cmd, replace(timing, extra={"waited_ms": 0.0}), "untyped")
-                            return False
-            finally:
-                self._fill_clicked = None
-                self._clear_fill_click()
+            self._fill_clicked = None
             if not moved:
                 break
             if self._stopping():
@@ -3662,12 +3661,6 @@ class Brain:
         timing.extra["verdict"] = "skip"
         self._not_run(cmd)
         self._finish_timing(timing)
-
-    def _note_fill_click(self) -> None:
-        """The click or press of a `fill` just finished."""
-
-    def _clear_fill_click(self) -> None:
-        """That `fill` is over."""
 
     def _as_commands(self, cmd: Command, table: ElementTable, m: Match) -> list[Command]:
         """The ordinary lines a tap or fill stands for."""
