@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import sys
 import time
 from ctypes import wintypes
@@ -255,9 +256,13 @@ def best_name(name: str, names: list[str]) -> int | None:
 
 def app_names() -> list[str]:
     """The apps the Start menu lists, without its web links and helpers."""
-    aside = ("uninstall", "help", "readme", "release notes", "website", "documentation", "license", "what's new")
+    # A helper shortcut says so at its start or its end. A word in the middle
+    # or at the front ("License Manager") is part of an app's own name.
+    aside = re.compile(
+        r"^(?:uninstall|what's new)\b|\b(?:uninstall|help|readme|release notes|website|documentation|license)$"
+    )
     names = {p.stem for p in _start_menu() if p.suffix.lower() != ".url"}
-    return sorted(n for n in names if not any(a in n.casefold() for a in aside))
+    return sorted(n for n in names if n.casefold() == "get help" or not aside.search(n.casefold()))
 
 
 def can_open(name: str) -> bool:
