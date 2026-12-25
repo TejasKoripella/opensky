@@ -281,9 +281,22 @@ class LocalWhisper(OpenAITranscription):
         self.last_request = data
         wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
         url = f"{self.base_url}/audio/transcriptions"
+        timeout = httpx.Timeout(self.timeout_s, connect=2.0)
         try:
-            async with self._client() as c:
-                resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
+            if type(self)._client is LocalWhisper._client and "_client" not in self.__dict__:
+                # Reuse a per-loop pooled loopback client (trust_env=False,
+                # follow_redirects=False) instead of building a fresh AsyncClient
+                # and TCP connection on every partial and final transcription.
+                resp = await client(self.base_url).post(
+                    url,
+                    data=data,
+                    files={"file": ("audio.wav", wav, "audio/wav")},
+                    timeout=timeout,
+                    follow_redirects=False,
+                )
+            else:
+                async with self._client() as c:
+                    resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
         except httpx.TransportError as exc:
             # The message is the whole hint the app's 40-character overlay
             # shows; brain.log gets the detail. Only the loopback host and
