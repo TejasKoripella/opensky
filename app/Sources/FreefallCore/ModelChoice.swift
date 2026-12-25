@@ -72,8 +72,7 @@ public enum ModelChoice {
         return picks.defaultModel(vendor: p.vendor, fallback: p.defaultModel)
     }
 
-    /// Ollama model names that take images. Kept in step with
-    /// `VISION_HINTS` in src/freefall/first_model.py.
+    /// Ollama model names that take images.
     static let visionHints = ["qwen3-vl", "qwen2.5vl", "qwen3.5", "holo", "llava", "llama3.2-vision", "minicpm-v",
                               "moondream", "gemma3", "granite3.2-vision", "mistral-small3", "-vl", "vision"]
 
@@ -89,7 +88,7 @@ public enum ModelChoice {
     /// Providers with a key, in the Settings order.
     static var keyedProviders: [BrainLaunch.Provider] { BrainLaunch.providers.filter { $0.keyAccount != nil } }
 
-    /// The model a new user starts on (same rule as first_model.pick):
+    /// The model a new user starts on:
     /// 1. Providers with a key whose benchmark best overall passed every
     ///    safety check, cheapest per task first.
     /// 2. The ChatGPT plan, when the Codex CLI is signed in with ChatGPT.

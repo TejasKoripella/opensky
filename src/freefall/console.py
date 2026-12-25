@@ -50,7 +50,4 @@ def pad(text: str, width: int, align: str = "<") -> str:
     fill = max(0, width - display_width(text))
     if align == ">":
         return " " * fill + text
-    if align == "^":
-        left = fill // 2
-        return " " * left + text + " " * (fill - left)
     return text + " " * fill

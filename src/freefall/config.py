@@ -36,7 +36,6 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     # variable: a key meant for another OpenAI-compatible server never goes
     # to Ollama's address ([keys] ollama = "NAME" picks another variable).
     "ollama": ["OLLAMA_API_KEY"],
-    "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).

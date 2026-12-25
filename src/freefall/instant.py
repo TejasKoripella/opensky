@@ -518,7 +518,7 @@ def lead_in(
         lines, rest = lines[:1], after_first
         if lines[0].startswith("open") and len(rest.split()) < 2:
             return None  # "open Chrome and Slack": two apps, not an app and a task
-    said = set(lines) | {line.replace('open "', 'open "', 1) for line in lines}
+    said = set(lines)
     return Lead(lines, rest, Once(s.casefold() for s in said))
 
 

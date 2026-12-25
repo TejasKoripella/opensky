@@ -113,7 +113,7 @@ class Feed:
             )
 
     @classmethod
-    def loopback(cls, base: str, keys_file: Path | None = None, repo: str = FEED_REPO) -> "Feed":
+    def loopback(cls, base: str, keys_file: Path | None = None) -> "Feed":
         """A fake GitHub on this machine (tests). Refuses any other address."""
         parts = urlsplit(base.rstrip("/"))
         host = (parts.hostname or "").lower()
@@ -126,7 +126,7 @@ class Feed:
         netloc = f"{host}:{parts.port}"
         root = f"http://{netloc}"
         return cls(
-            repo=repo,
+            repo=FEED_REPO,
             api_base=root + "/api",
             download_base=root,
             allowed=frozenset({netloc}),
@@ -135,8 +135,8 @@ class Feed:
         )
 
 
-def default_feed(environ: dict | None = None) -> Feed:
-    env = os.environ if environ is None else environ
+def default_feed() -> Feed:
+    env = os.environ
     test = env.get(TEST_FEED_ENV)
     if not test:
         return Feed()
@@ -313,7 +313,6 @@ class Manifest:
     version: str
     tag: str
     published: str
-    notes_url: str
     assets: dict[str, Asset] = field(default_factory=dict)
 
 
@@ -354,7 +353,7 @@ def parse_manifest(raw: bytes) -> Manifest:
         if extra.get("team_id") is not None and not re.fullmatch(r"[A-Z0-9]{10}", extra["team_id"]):
             raise UpdateError(f"{bad} (team_id of {name}).")
         assets[plat] = Asset(plat, name, digest, size, **extra)
-    return Manifest(version, tag, data["published"], data["notes_url"], assets)
+    return Manifest(version, tag, data["published"], assets)
 
 
 # ------------------------------------------------------------------- check

@@ -45,13 +45,6 @@ def box_around(
     )
 
 
-def lit_outside_rects(jpeg: bytes, rects: list[list[int]], pad: int = 6) -> float:
-    """Share of lit pixels outside the union of window rects [x, y, w, h]
-    (each grown by `pad` px for JPEG bleed at the mask edge)."""
-    with Image.open(BytesIO(jpeg)) as im:
-        return _lit_outside_rects(im.convert("L"), rects, pad)
-
-
 def _lit_outside_rects(g: Image.Image, rects: list[list[int]], pad: int = 6) -> float:
     keep = Image.new("L", g.size, 255)
     draw = ImageDraw.Draw(keep)

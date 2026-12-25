@@ -4,7 +4,7 @@ import Testing
 
 /// A fresh install starts on the planner benchmark's best model for the first
 /// provider that works on this Mac (model_picks.json), and never on a model
-/// that failed a safety check. The same rule as src/freefall/first_model.py.
+/// that failed a safety check.
 @Suite struct FirstWorkingModelTests {
     /// The repo's picks file, the one bundle.sh copies into Freefall.app.
     static let repoPicksURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
