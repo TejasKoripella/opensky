@@ -256,6 +256,7 @@ class EngineFollowupTests(unittest.IsolatedAsyncioTestCase):
 
         await engine.run("scroll down")
         self.assertEqual(b2.ran_with[1], [])
+        self.assertIsNotNone(engine.pending_question)
 
 
 class SessionFollowupTests(unittest.IsolatedAsyncioTestCase):
@@ -358,7 +359,7 @@ class SessionFollowupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_pending_question_expires_after_history_ttl(self):
         s = self._make_session()
-        s.pending_question = ("Send email", "Who?", time.monotonic() - HISTORY_TTL_S - 1.0)
+        s.pending_question = ("Send email", "Who?", time.monotonic() - HISTORY_TTL_S - 1.0, "dry-run")
 
         b = s.brain(planning=True)
 
@@ -369,11 +370,38 @@ class SessionFollowupTests(unittest.IsolatedAsyncioTestCase):
         s = self._make_session()
         t1 = s.tasks.add("Send email", activate=True)
         s.asked.add(t1.id)
-        s.pending_question = ("Send email", "Who?", time.monotonic())
+        s.pending_question = ("Send email", "Who?", time.monotonic(), "dry-run")
 
         await s.receive(json.dumps({"type": "task.dismiss", "data": {"task_id": t1.id}}))
         self.assertIsNone(s.pending_question)
         self.assertNotIn(t1.id, s.asked)
+
+    async def test_session_memory_clear_mode_change_and_non_user_isolation(self):
+        s = self._make_session()
+        s.memory = "keep concise"
+        t1 = s.tasks.add("Write an email", activate=True)
+        b1 = s.brain(planning=True)
+        b1.run = AsyncMock(return_value=RunResult("asked", summary="Who should I send it to?"))
+        await s.plan(b1, t1, user=True)
+        self.assertIsNotNone(s.pending_question)
+
+        # Non-user task does not receive or clear the pending question.
+        b_non_user = s.brain(planning=True, user=False)
+        self.assertFalse(any(SESSION_PENDING_START in h for h in b_non_user.hints))
+        t_bg = s.tasks.add("Background routine", activate=True)
+        b_non_user.run = AsyncMock(return_value=RunResult("done", summary="ok"))
+        await s.plan(b_non_user, t_bg, user=False)
+        self.assertIsNotNone(s.pending_question)
+
+        # Mode switch does not leak the question from another mode.
+        s.mode = "background"
+        b_other_mode = s.brain(planning=True)
+        self.assertFalse(any(SESSION_PENDING_START in h for h in b_other_mode.hints))
+        s.mode = "dry-run"
+
+        # Clearing Memory forgets pending_question too.
+        await s.receive(json.dumps({"type": "memory.set", "data": {"text": ""}}))
+        self.assertIsNone(s.pending_question)
 
 
 if __name__ == "__main__":

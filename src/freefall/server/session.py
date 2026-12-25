@@ -937,6 +937,7 @@ class Session:
                 self.memory = text.strip()
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
+                    self.pending_question = None
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -1065,7 +1066,7 @@ class Session:
 
         return get_pointer(self.cfg.pointer, self.cfg)
 
-    def brain(self, provider=None, decider=None, planning=False, model=None):
+    def brain(self, provider=None, decider=None, planning=False, model=None, user=True):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
         cfg = self.cfg
@@ -1133,14 +1134,14 @@ class Session:
             hint = memory_hint(self.memory)
             b.hints.append(hint)
             b.private_hints.append(hint)  # in the prompt, never in the run log
-        if planning and not guide and self.pending_question is not None:
-            orig_task, question, asked_at = self.pending_question
-            if time.monotonic() - asked_at <= HISTORY_TTL_S:
+        if planning and not guide and user and self.pending_question is not None:
+            orig_task, question, asked_at, asked_mode = self.pending_question
+            if time.monotonic() - asked_at > HISTORY_TTL_S:
+                self.pending_question = None
+            elif asked_mode == self.mode:
                 hint = pending_question_hint(orig_task, question)
                 b.hints.append(hint)
                 b.private_hints.append(hint)  # like the memory: in the prompt, never in the run log
-            else:
-                self.pending_question = None
         if planning and not guide and (earlier := self.history):
             hint = history_hint(earlier)
             b.hints.append(hint)
@@ -1244,7 +1245,7 @@ class Session:
         previous = self.mode
         self.mode = mode or self.mode
         try:
-            b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None)
+            b = self.brain(provider, decider, planning=True, model=NoModel() if routine else None, user=user and routine is None)
         except Exception:
             self.mode = previous
             raise
@@ -1260,7 +1261,7 @@ class Session:
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
-        self.job = asyncio.create_task(self.plan(b, t, routine))
+        self.job = asyncio.create_task(self.plan(b, t, routine, user=user and routine is None))
         return self.describe(t)
 
     def note_frames_held(self, reason):
@@ -1341,7 +1342,7 @@ class Session:
             await self.label("Listening")
             await self.publish_tasks()
 
-    async def plan(self, b, t, routine=None):
+    async def plan(self, b, t, routine=None, user=True):
         candidate = None
         try:
             await self.publish_tasks()
@@ -1377,18 +1378,27 @@ class Session:
             else:
                 said = " ".join(b.said[-2:])
                 if result.status == "asked":
-                    question = result.summary or said or "clarification needed"
-                    if (
-                        self.pending_question is not None
-                        and time.monotonic() - self.pending_question[2] <= HISTORY_TTL_S
-                    ):
-                        orig_task = self.pending_question[0]
-                        combined = orig_task if t.title == orig_task else f"{orig_task}; {t.title}"
-                    else:
-                        combined = t.title
-                    self.pending_question = (combined[:300], question[:400], time.monotonic())
+                    if user:
+                        question = result.summary or said or "clarification needed"
+                        if (
+                            self.pending_question is not None
+                            and self.pending_question[3] == self.mode
+                            and time.monotonic() - self.pending_question[2] <= HISTORY_TTL_S
+                        ):
+                            orig_task = self.pending_question[0]
+                            if t.title == orig_task:
+                                combined = orig_task[:300]
+                            else:
+                                sep = "; "
+                                tail = t.title[: max(0, 300 - len(sep))]
+                                head_budget = 300 - len(sep) - len(tail)
+                                combined = f"{orig_task[:head_budget]}{sep}{tail}" if head_budget > 0 else tail
+                        else:
+                            combined = t.title[:300]
+                        self.pending_question = (combined, question[:400], time.monotonic(), self.mode)
                 else:
-                    self.pending_question = None
+                    if user:
+                        self.pending_question = None
                     outcome = result.summary or said or result.status
                     if result.status != "done":
                         outcome = (
@@ -1414,25 +1424,29 @@ class Session:
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
-            self.pending_question = None
+            if user:
+                self.pending_question = None
             message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
             await self.emit("error", code="timeout", message=message)
         except asyncio.CancelledError:
-            self.pending_question = None
+            if user:
+                self.pending_question = None
             await self._cancelled_job(t)
             raise
         except AgentActing as exc:
-            self.pending_question = None
+            if user:
+                self.pending_question = None
             # Another run acts on this computer (safety/acting.py).
             self.stopped.add(t.id)
             self.tasks.note(str(exc), t.id)
             log(f"task {t.id} refused: {acting_code(exc)}")
             await self.emit("error", code=acting_code(exc), message=str(exc))
         except Exception as exc:
-            self.pending_question = None
+            if user:
+                self.pending_question = None
             await self.task_crashed(t, exc)
         self.tasks.done(t.id)
         self.current = None

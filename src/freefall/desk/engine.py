@@ -992,12 +992,19 @@ class Engine:
                     question_text = result.summary or said or "clarification needed"
                     if active_pending is not None:
                         orig_task, _, _ = active_pending
-                        combined_task = orig_task if task_text == orig_task else f"{orig_task}; {task_text}"
+                        if task_text == orig_task:
+                            combined_task = orig_task[:300]
+                        else:
+                            sep = "; "
+                            tail = task_text[: max(0, 300 - len(sep))]
+                            head_budget = 300 - len(sep) - len(tail)
+                            combined_task = f"{orig_task[:head_budget]}{sep}{tail}" if head_budget > 0 else tail
                     else:
-                        combined_task = task_text
-                    self.pending_question = (combined_task[:300], question_text[:400], time.monotonic())
+                        combined_task = task_text[:300]
+                    self.pending_question = (combined_task, question_text[:400], time.monotonic())
                 else:
-                    self.pending_question = None
+                    if self.instant_lines is None:
+                        self.pending_question = None
                     self.history.append((task_text, result.summary or result.status))
             return result
         except asyncio.CancelledError:
