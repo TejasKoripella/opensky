@@ -3,9 +3,9 @@ import Testing
 
 /// Guide lines (point, ink): the mirror of tests/test_guide.py's grammar tests.
 @Suite struct GuideParserTests {
-    func cmd(_ s: String, w: Int? = 128, h: Int? = 96) -> Command? { CommandParser.parse(s, width: w, height: h)?.command }
-    func rejected(_ s: String, w: Int? = 128, h: Int? = 96) -> String? {
-        if case .rejected(let r)? = CommandParser.parse(s, width: w, height: h)?.result { return r }
+    func cmd(_ s: String) -> Command? { CommandParser.parse(s, width: 128, height: 96)?.command }
+    func rejected(_ s: String) -> String? {
+        if case .rejected(let r)? = CommandParser.parse(s, width: 128, height: 96)?.result { return r }
         return nil
     }
 

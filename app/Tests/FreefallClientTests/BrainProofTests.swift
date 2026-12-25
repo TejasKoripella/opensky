@@ -10,7 +10,7 @@ import Testing
     static let token = "test-owner-token-" + String(repeating: "0", count: 32)
     final class Box<T> { var value: T; init(_ v: T) { value = v } }
 
-    /// The same vectors as the brain (tests/test_owner_token.py, owner_proof).
+    /// The same vectors as the brain (owner_proof in src/freefall/server/__init__.py).
     @Test func proofsMatchTheBrains() {
         let nonce = String(repeating: "a", count: 64)
         #expect(BrainLaunch.ownerProof(token: Self.token, role: .app, nonce: nonce)

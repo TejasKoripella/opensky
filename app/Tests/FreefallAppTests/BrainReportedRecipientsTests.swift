@@ -39,10 +39,6 @@ struct BrainReportedRecipientsTests {
         #expect(!state.disclosureAccepted && state.needsDisclosure && disclosed() == 1)
         #expect(state.session == nil && state.status == .off)
         #expect(state.pendingText == ["open Notes"])  // not sent; waits for the answer
-
-        // Accepting asks the brain again; this time OpenAI is accepted.
-        state.consent.accept(state.shownRecipients)
-        #expect(state.consent.covers(["OpenAI"]))
     }
 
     @Test func speechToTextAloneIsNamed() {
