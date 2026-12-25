@@ -713,7 +713,7 @@ final class AppState: ObservableObject {
             decider = Disclosure.deciderSpec(env: env, configText: configText())
         }
         return Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
-                                     openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localURL,
+                                     openAIKey: keyIsSaved("OPENAI_API_KEY"), localBaseURL: localURL,
                                      voiceLocal: voiceStaysLocal && !includeLive, decider: decider,
                                      brainSpecs: brainReportsSpecs,
                                      baseURL: { resolveBaseURL(vendor: $0) })

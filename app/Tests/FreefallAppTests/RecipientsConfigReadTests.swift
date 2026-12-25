@@ -101,4 +101,22 @@ struct RecipientsConfigReadTests {
         #expect(state.recipients(includeLive: false).isEmpty)
         #expect(reads() == 1)
     }
+
+    @Test func recipientsUsesKeyIsSavedCacheHookInsteadOfDirectKeychain() {
+        let (state, _) = makeState(provider: "Local", model: "qwen2.5vl:7b")
+        state.brainReportsDecider = "local"
+        var queriedAccounts: [String] = []
+        var openAISaved = false
+        state.keyIsSaved = { account in
+            queriedAccounts.append(account)
+            return account == "OPENAI_API_KEY" && openAISaved
+        }
+
+        #expect(state.recipients(includeLive: false).isEmpty)
+        #expect(queriedAccounts == ["OPENAI_API_KEY"])
+
+        openAISaved = true
+        #expect(state.recipients(includeLive: false) == ["OpenAI"])
+        #expect(queriedAccounts == ["OPENAI_API_KEY", "OPENAI_API_KEY"])
+    }
 }
