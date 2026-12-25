@@ -43,13 +43,36 @@ import Testing
         #expect(said.full.contains("Cloud") && said.full.contains("turn off Voice stays on this Mac"))
     }
 
-    /// Both settings are off and the connected brain keeps the voice here by
-    /// its own choice: no setting in the app to send the user to.
-    @Test func theBrainIsNamedWhenNoSettingHereKeepsTheVoice() {
-        let said = refused(brain: true)
-        #expect(said.short == "The brain keeps voice local: Live is off")
-        #expect(said.full.contains("--stt") && said.full.contains("config.toml"))
-        #expect(!said.full.contains("turn off") && !said.full.contains("choose Cloud"))
+    /// Both settings are off and the brain's own config turns speech into
+    /// text here: Live asks before the voice goes anywhere, even when its
+    /// company was accepted for something else.
+    @Test func aBrainThatKeepsTheVoiceAsksFirst() {
+        let state = onboardingState()
+        state.keyIsSaved = { _ in true }
+        state.brainReportsVoiceLocal = true
+        state.consent = Disclosure.Consent(accepted: Set(state.recipients(includeLive: true)))
+        state.setLive(true)
+        #expect(!state.live && state.wantsLive && state.needsDisclosure && !state.disclosureAccepted)
+        #expect(state.disclosureText.contains("your voice and") && !state.disclosureText.contains("voice stays"))
+        state.liveVoiceAccepted = true
+        #expect(state.disclosureAccepted)
+    }
+
+    @Test func liveWithoutAKeySaysWhichKeyItNeeds() {
+        let state = onboardingState()  // no key saved
+        state.brainReportsVoiceLocal = true
+        state.setLive(true)
+        #expect(!state.live && !state.wantsLive && !state.needsDisclosure)
+        #expect(state.overlay.model.labelText == "Live needs an API key")
+        #expect(state.answer?.contains("ChatGPT plan") == true)
+    }
+
+    @Test func liveUsesTheCompanyWhoseKeyIsSaved() {
+        #expect(LiveProviders.usable(nil) { $0 == "OPENAI_API_KEY" } == LiveProviders.openAIDefault)
+        #expect(LiveProviders.usable(nil) { _ in true } == LiveProviders.appDefault)
+        #expect(LiveProviders.usable("gemini-live:gemini-4-live") { $0 == "OPENAI_API_KEY" } == "gemini-live:gemini-4-live")
+        #expect(LiveProviders.keyAccount(LiveProviders.openAIDefault) == "OPENAI_API_KEY")
+        #expect(LiveProviders.keyAccount(LiveProviders.appDefault) == "GEMINI_API_KEY")
     }
 
     @Test func onboardingSaysASpeechModelKeepsLiveOff() {

@@ -234,7 +234,15 @@ final class AppState: ObservableObject {
     var shownRecipients: [String] { recipients(includeLive: live || wantsLive) }
     /// Accepted, and the acceptance covers everyone who would receive data now.
     /// No frame is sent before this (connect() waits for it).
-    var disclosureAccepted: Bool { consent.covers(shownRecipients) }
+    var disclosureAccepted: Bool { consent.covers(shownRecipients) && !(wantsLive && liveVoiceUnasked) }
+    /// The user agreed that Live streams their voice to its model although
+    /// push to talk is turned into text on this Mac.
+    @Published var liveVoiceAccepted: Bool { didSet { defaults.set(liveVoiceAccepted, forKey: "liveVoiceAccepted") } }
+    /// Live would send a voice that stays here otherwise, and the user has
+    /// not agreed to that yet.
+    var liveVoiceUnasked: Bool { voiceStaysLocal && !liveVoiceAccepted }
+    /// The Live model that will be used, given the saved keys.
+    var liveSpec: String { LiveProviders.usable(liveProvider, keySaved: keyIsSaved) }
     /// Set when something wanted to connect before the disclosure was accepted.
     @Published var needsDisclosure = false
     /// Shows the disclosure window (set by the app delegate).
@@ -503,7 +511,8 @@ final class AppState: ObservableObject {
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        followCursor = d.object(forKey: "followCursor") as? Bool ?? false  // a cursor of its own
+        liveVoiceAccepted = d.bool(forKey: "liveVoiceAccepted")
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeFreefall = d.bool(forKey: "seeFreefall")
         hidePasswordManagers = d.object(forKey: "hidePasswordManagers") as? Bool ?? true
@@ -588,9 +597,9 @@ final class AppState: ObservableObject {
     /// Live is on), OpenAI when its key is saved (speech-to-text and the
     /// safety check), and whoever the connected brain reported it uses.
     func recipients(includeLive: Bool) -> [String] {
-        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
+        Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? liveSpec : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal, decider: deciderSpec,
+                              voiceLocal: voiceStaysLocal && !includeLive, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
                               baseURL: { self.brainBaseURL(vendor: $0) })
     }
@@ -627,7 +636,7 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        let text = Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        let text = Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal && !(live || wantsLive), memoryOn: companion.memoryEnabled)
         return shownRecipients.isEmpty ? text : text + " " + Disclosure.wordsSoFar
     }
 
@@ -641,7 +650,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal && !live)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Freefall.
@@ -666,6 +675,7 @@ final class AppState: ObservableObject {
         needsDisclosure = false
         wantsLive = false
         if liveWanted {
+            liveVoiceAccepted = true  // the text just accepted says the voice is sent
             setLive(true)  // connects too when needed
         } else if wanted || !pendingText.isEmpty || demo == .running {
             connect()
@@ -692,7 +702,7 @@ final class AppState: ObservableObject {
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: liveSpec)
     }
 
     /// What to say when the app uses a brain it did not start.
@@ -988,9 +998,10 @@ final class AppState: ObservableObject {
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
             }
-            // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
-                s.startLive(provider: LiveProviders.forApp(self.liveProvider))
+            // A reconnect keeps Live on, unless the voice now stays on this
+            // Mac and the user has not agreed to send it for Live.
+            if self.live && !self.voiceKeptLocal && !self.liveVoiceUnasked {
+                s.startLive(provider: self.liveSpec, voiceOK: self.liveVoiceAccepted)
             } else if self.live {
                 self.endLive(notify: false)
             }
@@ -1010,7 +1021,10 @@ final class AppState: ObservableObject {
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
             self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
-            if !l.on && self.live { self.endLive(notify: false) }
+            if !l.on && self.live {
+                self.endLive(notify: false)
+                if let why = l.error { self.notify(.liveEnded(why), state: .error) }
+            }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -1311,16 +1325,24 @@ final class AppState: ObservableObject {
     func setLive(_ on: Bool) {
         if on == live { return }
         if !on { wantsLive = false; endLive(notify: true); return }
-        // Live streams the mic to its model: refused while the voice stays on
-        // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        // Live streams the mic to its model: refused while a setting in the
+        // app keeps the voice on this Mac, before asking for any consent.
+        if voiceKeptLocal {
             wantsLive = false
             notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
             return
         }
-        // The Live model's company must be in what the user accepted; if it
-        // is new, ask first (accepting turns Live on). No audio or frame before.
-        guard consent.covers(recipients(includeLive: true)) else {
+        // A brain the app starts gets only the keys saved in the app.
+        let otherBrain = status == .connected && !brainIsRunning()
+        if !otherBrain, !keyIsSaved(LiveProviders.keyAccount(liveSpec)) {
+            wantsLive = false
+            notify(.liveNeedsKey, state: .error)
+            return
+        }
+        // The Live model's company must be in what the user accepted, and so
+        // must sending the voice when the brain's config keeps it here; if
+        // not, ask first (accepting turns Live on). No audio or frame before.
+        guard consent.covers(recipients(includeLive: true)), !liveVoiceUnasked else {
             wantsLive = true
             needsDisclosure = true
             showDisclosure()
@@ -1336,7 +1358,7 @@ final class AppState: ObservableObject {
         }
         live = true
         liveDetail = "Starting"
-        if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
+        if let session, status == .connected { session.startLive(provider: liveSpec, voiceOK: liveVoiceAccepted) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
 

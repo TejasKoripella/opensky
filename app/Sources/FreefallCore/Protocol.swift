@@ -149,6 +149,23 @@ public enum LiveProviders {
               appVendors.contains(vendor.lowercased()) else { return appDefault }
         return s
     }
+
+    public static let openAIDefault = "openai-realtime:gpt-realtime-2.1"
+
+    /// The Live model to use with the saved keys: the picked one, except that
+    /// the untouched default (Gemini) gives way to OpenAI's when only an
+    /// OpenAI key is saved.
+    public static func usable(_ spec: String?, keySaved: (String) -> Bool) -> String {
+        let picked = forApp(spec)
+        guard picked == appDefault, !keySaved("GEMINI_API_KEY"), keySaved("OPENAI_API_KEY") else { return picked }
+        return openAIDefault
+    }
+
+    /// The Keychain account of the key `spec` needs.
+    public static func keyAccount(_ spec: String) -> String {
+        let vendor = spec.split(separator: ":").first.map { $0.lowercased() } ?? ""
+        return ["openai-realtime", "realtime", "openai"].contains(vendor) ? "OPENAI_API_KEY" : "GEMINI_API_KEY"
+    }
 }
 
 /// A speech model the brain can run on this Mac (src/freefall/audio/local_speech.py).
@@ -217,9 +234,14 @@ public struct LiveStart: Codable, Equatable, Sendable {
     /// Play the live model's voice. Spoken replies are opt-in: the brain sends
     /// no voice unless this is true.
     public var speak: Bool?
-    public init(provider: String? = nil, speak: Bool? = nil) {
+    /// The user agreed that Live streams their voice although the brain's
+    /// speech-to-text runs on this Mac. Counts only from the app that
+    /// started the brain.
+    public var voice_ok: Bool?
+    public init(provider: String? = nil, speak: Bool? = nil, voiceOK: Bool? = nil) {
         self.provider = provider
         self.speak = speak
+        self.voice_ok = voiceOK
     }
 }
 

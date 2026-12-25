@@ -4,7 +4,7 @@ A voice and screen agent for Mac and Windows. You ask, it clicks and types.
 
 **OpenSky is an unofficial, modified version of [Freefall](https://github.com/walidboulanouar/freefall) 0.3.1** by Walid Boulanouar and the Freefall contributors. It is not affiliated with or endorsed by them. The app, commands and settings folder are still named "Freefall" for now. For the official app and downloads, go to the original project.
 
-> **Early and experimental.** The Mac app has been changed but not built, and nothing has run on a real Windows PC or with a real ChatGPT or Google plan yet. See [what has not been tested](setup/CHANGES.md#not-tested-yet). Start with a dry run.
+> **Early and experimental.** The Mac app has been built and tried on only one Mac, and nothing has run on a real Windows PC yet. See [what has not been tested](setup/CHANGES.md#not-tested-yet). Start with a dry run.
 
 ## Install
 

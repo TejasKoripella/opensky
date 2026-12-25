@@ -20,6 +20,9 @@
 - If a button is missing or two have the same name, it does not guess. It looks again.
 
 **New**
+- On a Mac, Freefall has its own orange cursor. It moves only to act and fades out when idle; it no longer follows yours. Settings > General > Follow my cursor when idle brings the old way back.
+- Live works while push to talk stays on this Mac. It asks before it sends your voice, and says so when it needs an API key.
+- Setup on a Mac fetches Python 3.13 when only a newer one is there, so speech on the Mac works.
 - A panel for Windows: type, or hold Ctrl+Win and talk.
 - GPT-6.1 Terra through Codex, now also on Windows.
 - Gemini 4 Hydrogen through your own Antigravity, at its lowest thinking level. `provider = "antigravity:"`
@@ -42,9 +45,9 @@ These are results of simulations, not of a real computer with a real plan.
 
 # Not tested yet
 
-- Nothing has run with a real ChatGPT or Google plan, a real model or real apps.
+- A real ChatGPT plan and real apps have had only a first try, on one Mac. A Google plan has not been tried.
 - Nothing has run on a real Windows PC. Only parts were tried, in a Windows stand-in (Wine).
-- The Mac app was changed but not built.
+- The Mac app has been built and tried on one Mac only.
 - Speech on a graphics card and the fast screen capture have never run on a real card.
 - The setup scripts have not been run from start to finish.
 - Antigravity was tested against a stand-in for its program, written from Google's documentation. The real list of models may look different.

@@ -640,10 +640,12 @@ public final class ClientSession {
 
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
-    public func startLive(provider: String? = nil) {
+    /// `voiceOK`: the user agreed to send their voice to the Live model
+    /// although speech-to-text stays on this Mac.
+    public func startLive(provider: String? = nil, voiceOK: Bool = false) {
         stopped = false
         tap?.resetKillSwitch()
-        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
+        send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive, voiceOK: voiceOK ? true : nil))
     }
 
     public func stopLive() {

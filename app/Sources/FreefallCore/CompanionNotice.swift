@@ -129,6 +129,18 @@ public struct CompanionNotice: Equatable, Sendable {
 
     // MARK: - Live
 
+    /// Live needs a key of its own: a ChatGPT plan does not cover it.
+    public static let liveNeedsKey = CompanionNotice(
+        short: "Live needs an API key",
+        full: "Live streams your voice and screen to a realtime model, and a ChatGPT plan does not cover that. "
+            + "Save a Gemini or OpenAI API key in Settings > Models, then turn Live on. The company may charge for it. "
+            + "Holding the talk keys works without a key.")
+
+    /// Live did not start, or the connection to its model ended.
+    public static func liveEnded(_ why: String) -> CompanionNotice {
+        CompanionNotice(short: "Live stopped", full: "Live stopped: " + why)
+    }
+
     /// Live was refused because the voice stays on this Mac. Names what keeps
     /// Live off: the speech `model` picked, the "Voice stays on this Mac"
     /// switch (`whisperServer`), or, with neither set in the app, the
