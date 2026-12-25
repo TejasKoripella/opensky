@@ -75,6 +75,7 @@ class StepRun:
             b._done_summary = None
             b._refused_turn = b._turn_mutated = False
             b._turn_verbs, b._turn_actions, b._repeat_blocked = set(), [], []
+            b._last_turn_verb = None
             b._turn_typed = b._turn_submits = False
             b._focus_at.clear()
             self.clean = False  # lines that cannot be read at all raise
@@ -112,6 +113,18 @@ class StepRun:
                         "You wrote done, but your last action changed nothing on screen, so it did not take effect. "
                         "Try another way."
                     )
+            if b._done_summary is None and self.clean and b._asked():
+                self.end("asked", b.said[-1])
+                # Stop the agent before it hears the answer: it would ask its
+                # model once more, only to repeat the question.
+                if not self.let_go.is_set():
+                    try:
+                        async with asyncio.timeout(LET_GO_S):
+                            await self.let_go.wait()
+                            await asyncio.sleep(0.1)
+                    except TimeoutError:
+                        pass
+                return {"did": did, "asked": True}
             from .loop import RunResult
 
             stuck = RunResult("stuck")
