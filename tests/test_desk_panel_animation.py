@@ -74,7 +74,7 @@ class DeskPanelAnimationTests(unittest.TestCase):
         img = Image.new("RGB", (17, 11), (0x12, 0x34, 0x56))
         self.assertEqual(pixels(img), img.convert("RGBa").tobytes("raw", "BGRa"))
         rgba = Image.new("RGBA", (17, 11), (0x80, 0x40, 0x20, 0x80))
-        self.assertEqual(pixels(rgba), rgba.convert("RGBa").tobytes("raw", "BGRa"))
+        self.assertEqual(pixels(rgba), bytes([0x10, 0x20, 0x40, 0x80]) * (17 * 11))
 
 
 if __name__ == "__main__":

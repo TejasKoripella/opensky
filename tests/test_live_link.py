@@ -338,7 +338,7 @@ class DiesBeforeTheFirstPong(unittest.IsolatedAsyncioTestCase):
                     b = make(f"ws://127.0.0.1:{net.port}")
                     start = asyncio.create_task(b.connect("x" * 4_000_000, []))
                     done, _ = await asyncio.wait({start}, timeout=4)
-                    await self.end(b, start)
+                    await self.end(start)
                     self.assertTrue(done, "still connecting")
 
     async def test_after_setup_then_live_is_turned_off(self):
@@ -356,10 +356,10 @@ class DiesBeforeTheFirstPong(unittest.IsolatedAsyncioTestCase):
                     close = asyncio.create_task(b.close())
                     done, _ = await asyncio.wait({close}, timeout=4)
                     ws.transport.abort()
-                    await self.end(b, talk, close)
+                    await self.end(talk, close)
                     self.assertTrue(done, "still closing")
 
-    async def end(self, b, *tasks):
+    async def end(self, *tasks):
         """Let go of a socket that hangs, so that a failure cannot hang the tests."""
         for t in tasks:
             t.cancel()

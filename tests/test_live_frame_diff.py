@@ -38,13 +38,12 @@ class FakeBackend:
         self.prefers_crops = prefers_crops
         self.q: asyncio.Queue = asyncio.Queue()
         self.frames: list[tuple[Frame, str]] = []
-        self.audio: list[bytes] = []
 
     async def connect(self, system, tools):
         pass
 
     async def send_audio(self, pcm, rate):
-        self.audio.append(pcm)
+        pass
 
     async def send_frame(self, frame, note=""):
         self.frames.append((frame, note))
@@ -68,11 +67,10 @@ class FakeSession:
     def __init__(self):
         self.clock = SimpleNamespace(now=time.monotonic)
         self.ring = FrameRing()
-        self.sent = []
         self.live = None
 
     async def emit(self, kind, **data):
-        self.sent.append((kind, data))
+        pass
 
     async def emit_media(self, kind, payload):
         pass
