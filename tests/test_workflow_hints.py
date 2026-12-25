@@ -60,6 +60,27 @@ class WorkflowHintTests(unittest.TestCase):
         self.assertIn("Workflow tip (email)", context)
         self.assertIn("Outlook", context)
 
+    def test_common_phrasings_false_positives_and_can_open(self) -> None:
+        for task, expected in (
+            ("email Sarah that I'm running late", "email"),
+            ("shoot Bob an email", "email"),
+            ("message Sarah I'm late", "messaging"),
+            ("text mom", "messaging"),
+            ("add a note", "notes and documents"),
+        ):
+            with self.subTest(task=task):
+                hints = workflow_context_hints(task=task)
+                self.assertEqual(len(hints), 1)
+                self.assertIn(expected, hints[0])
+
+        # False positives avoided
+        self.assertEqual(workflow_context_hints(task="write some text in Word"), [])
+        self.assertEqual(workflow_context_hints(task="create an event listener in VS Code"), [])
+
+        # mailto omitted when open is unavailable
+        no_open = workflow_context_hints(task="write an email", can_open=False)[0]
+        self.assertNotIn("mailto:", no_open)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -333,6 +333,7 @@ def build_context(
     platform: str | None = None,
     app: str | None = None,
     installed_apps: Sequence[str] | None = None,
+    can_open: bool = True,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -400,6 +401,7 @@ def build_context(
         platform=platform,
         guide=guide,
         installed_apps=installed_apps,
+        can_open=can_open,
     ):
         if h not in existing_hints:
             lines.append(h)
