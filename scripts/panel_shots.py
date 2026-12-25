@@ -44,9 +44,9 @@ class Play:
     """A panel and a clock that only moves when told."""
 
     def __init__(self, scale: float, dark: bool, *, calm: bool = False, up: bool = True):
-        self.t, self.sent, self.spent = 100.0, [], []
+        self.t, self.spent = 100.0, []
         place = Place(2544, 1384 if up else 16, True, up)
-        self.panel = Panel(None, lambda kind, **data: self.sent.append((kind, data)), now=lambda: self.t, place=place)
+        self.panel = Panel(None, lambda kind, **data: None, now=lambda: self.t, place=place)
         self.window = NoWindow(scale, dark, calm)
         self.panel.open(self.window)
         self.wait(0.3)

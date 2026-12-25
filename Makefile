@@ -19,9 +19,6 @@ help:
 	@echo "make bench-speed end of speech to feedback, first action and written answer, offline (scripts/bench_speed.py)"
 	@echo "make bench-report  BENCHMARKS.md from the raw runs in benchmarks/ (scripts/bench_report.py)"
 	@echo "make test        Python tests and Swift tests"
-	@echo "make test-all    brain, macOS, Windows and Linux clients, protocol (clients/MONOREPO.md)"
-	@echo "make check-windows  type-check the real Windows backends from any OS (rustup target add x86_64-pc-windows-msvc)"
-	@echo "make check-linux type-check the Linux client for x86_64 Linux from any OS (rustup target)"
 	@echo "make ci          the merge gate: lint, schema, tests with coverage, Rust, Swift, security (what CI runs)"
 	@echo "make fmt         format Python (ruff) and Rust (cargo fmt), and apply safe lint fixes"
 	@echo "make clean       remove .venv and build output"
@@ -85,19 +82,12 @@ clean:
 # .venv for tests only.
 CLIENTS := clients/Cargo.toml
 
-.PHONY: venv test-all test-brain test-protocol test-gate-parity test-lines-parity test-clients test-windows check-windows test-linux test-macos build-clients check-linux e2e-linux appimage-linux
+.PHONY: venv test-brain test-macos
 
 # The Windows backends type-check from any OS: `rustup target add
 # x86_64-pc-windows-msvc` for the pinned toolchain first (no linker needed).
 RUST_TOOLCHAIN := 1.98.1
 WINDOWS_TARGET := x86_64-pc-windows-msvc
-
-# The Linux client's real backends compile only for Linux. check-linux
-# type-checks them for x86_64 Linux from macOS or Windows with the pinned
-# toolchain from rustup (no linker, no C libraries). The pipewire feature
-# needs libpipewire, so it is built on Linux only (e2e-linux, appimage-linux).
-RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo /opt/homebrew/opt/rustup/bin/rustup)
-LINUX_TARGET := x86_64-unknown-linux-gnu
 
 # The stamp lives in .venv, so a new .venv installs again; so does any change
 # to pyproject.toml. Otherwise the install only repeats what is there.
@@ -110,73 +100,14 @@ $(VENV_STAMP): pyproject.toml
 	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[dev]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[dev]'; fi
 	@touch $@
 
-test-all: test-brain test-macos test-clients
-
 test-brain: venv
 	$(PY) -m pytest -p no:cacheprovider
-
-test-protocol: venv
-	$(PY) -m pytest -p no:cacheprovider tests/test_protocol_spec.py
-	app/scripts/test.sh --filter ProtocolSpecTests
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-client-core --test spec
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-protocol --test spec
-
-# The Rust brain's safety gate against the Python gate's verdicts
-# (the Rust brain plan, phase 1): the fixture still matches the Python gate,
-# and the Rust gate gives the same verdict on every case.
-# Changing the Python gate: regenerate the fixture, run this, and add each
-# case it prints where Python is now stricter to
-# clients/brain/gate/tests/pending_rust.json with your PR number. Safety
-# fixes land in Python first; the entries go when Rust is ported.
-test-gate-parity: venv
-	$(PY) -m pytest -p no:cacheprovider tests/test_gate_parity_fixture.py
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-gate
-	cargo test --locked --release --manifest-path $(CLIENTS) -p freefall-gate --test backtracking
-
-# The Rust brain's line parser against the Python parser, the same way.
-test-lines-parity: venv
-	$(PY) -m pytest -p no:cacheprovider tests/test_lines_parity_fixture.py
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-pycompat -p freefall-lines
-
-test-clients: venv
-	FREEFALL_PYTHON=$(abspath $(PY)) cargo test --locked --manifest-path $(CLIENTS)
-
-test-windows:
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-windows
-
-# The toolchain's own cargo and rustc, so a Homebrew Rust earlier on PATH is not used.
-check-windows:
-	RUSTFLAGS="-D warnings" RUSTC="$$(rustup which --toolchain $(RUST_TOOLCHAIN) rustc)" \
-		"$$(rustup which --toolchain $(RUST_TOOLCHAIN) cargo)" check --locked --manifest-path $(CLIENTS) \
-		--workspace --all-targets --target $(WINDOWS_TARGET)
-
-test-linux:
-	cargo test --locked --manifest-path $(CLIENTS) -p freefall-linux
-
-check-linux:
-	$(RUSTUP) toolchain install $(RUST_TOOLCHAIN) --profile minimal --target $(LINUX_TARGET) --no-self-update
-	RUSTC="$$($(RUSTUP) which rustc --toolchain $(RUST_TOOLCHAIN))" CARGO_TARGET_DIR=clients/target/linux-check \
-		"$$($(RUSTUP) which cargo --toolchain $(RUST_TOOLCHAIN))" check --locked --manifest-path $(CLIENTS) \
-		-p freefall-linux -p freefall-client-core --target $(LINUX_TARGET) --tests
-
-# Linux only: Xvfb, at-spi2-core and the GTK fixture (clients/linux/scripts/e2e.sh).
-e2e-linux: venv
-	FREEFALL_PYTHON=$(abspath $(PY)) clients/linux/scripts/e2e.sh
-
-# Linux x86_64 only: builds .scratch/appimage/Freefall-x86_64.AppImage. Never publishes.
-appimage-linux:
-	clients/linux/packaging/build-appimage.sh
 
 test-macos:
 	app/scripts/test.sh
 
-build-clients:
-	cargo build --locked --release --manifest-path $(CLIENTS)
-
 # ---------------------------------------------------------------- CI gate (CONTRIBUTING.md: The merge gate)
-# `make ci` runs what CI runs, in this order, and stops at the first problem.
-# Each CI job runs one of the ci-* targets below (Windows jobs run the same
-# pytest and cargo commands directly, since this Makefile uses .venv/bin).
+# `make ci` runs the lint, test and security steps below in order and stops at the first problem; CI (.github/workflows/ci.yml) runs a subset of them without make.
 # Tools are pinned and checksum-verified into .tools/ by scripts/ci/tools.sh;
 # Rust comes from rustup's pinned toolchain, never a Homebrew cargo on PATH.
 TOOLS_BIN := .tools/bin

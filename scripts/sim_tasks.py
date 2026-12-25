@@ -369,10 +369,9 @@ class World:
         from freefall.capture.ring import FrameRing
         from freefall.clock import SessionClock
 
-        self.request, self.app, start, self.goal, self.values = task
+        _, self.app, start, self.goal, self.values = task
         self.state, self.rng = dict(start), rng
-        self.clock, self.ring, self.fps = SessionClock(), FrameRing(40), 2.0
-        self.on_capture_lost = None
+        self.clock, self.ring = SessionClock(), FrameRing(40)
         self.focus: C | None = None
         self.lock = threading.RLock()
         self._stop = threading.Event()

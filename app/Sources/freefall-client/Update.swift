@@ -1,7 +1,7 @@
 import Foundation
 import FreefallCore
 
-/// `freefall-client update ...`: the app's updater without the UI, for app/scripts/e2e_update.sh.
+/// `freefall-client update ...`: the app's updater without the UI.
 /// Same code path as "Check for Updates…" (UpdateCheck + UpdateInstaller);
 /// the two dialogs are stood in for by `--confirm download,restart`.
 ///
