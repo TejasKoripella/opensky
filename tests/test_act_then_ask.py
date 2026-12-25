@@ -114,7 +114,7 @@ class ActThenAskTests(unittest.TestCase):
         ]
         for lines in cases:
             with self.subTest(lines=lines):
-                async def run_step() -> tuple[StepRun, dict]:
+                async def run_step(lines: list[str] = lines) -> tuple[StepRun, dict]:
                     brain = _make_brain("")
                     brain._settle = AsyncMock(return_value=False)
                     run = StepRun(brain, "Draft an email")

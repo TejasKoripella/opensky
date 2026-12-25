@@ -14,6 +14,7 @@ from dataclasses import asdict, replace
 from io import BytesIO
 
 from PIL import Image
+from websockets.exceptions import ConnectionClosed
 
 from .. import draw, instant
 from ..act.events import sync_held
@@ -359,6 +360,17 @@ class Session:
         # Live start attempts so far: a late stop of an older Live reports its
         # end only when no newer attempt came since (live_stop, public #1374).
         self.live_starts = 0
+        # Live connecting, as its own task, so the session keeps reading (Esc,
+        # frames, requests) meanwhile. None once Live is on, failed or stopped.
+        self.live_starting: asyncio.Task | None = None
+        self.live_spec = ""  # the model live_starting was asked for
+        # Microphone audio that came meanwhile: for the Live model only, never
+        # for speech-to-text. As many chunks as LiveAgent.audio_q keeps.
+        self.live_held: deque[bytes] = deque(maxlen=500)
+        # Audio was dropped because Live did not start: the rest of that
+        # recording is dropped too, never run as half a request.
+        self.audio_cut = False
+        self.live_tasks: set[asyncio.Task] = set()  # starts and closing backends (close waits for them)
         # Set from session.create: the app the client aims input at, if any.
         self.target_app = None
         # What the client's frames show: "screen" (the whole display, the
@@ -588,10 +600,18 @@ class Session:
                 raise ValueError("invalid PCM16")
             self.live.feed_audio(payload)
             return
+        if kind == 2 and self.live_starting is not None:
+            if len(payload) % 2:
+                raise ValueError("invalid PCM16")
+            self.live_held.append(payload)
+            self.audio_cut = True
+            return
         if kind == 2:
             if len(payload) % 2:
                 self.drop_audio()
                 raise ValueError("invalid PCM16")
+            if self.audio_cut:
+                return
             if not self.audio:
                 self.get_ready()
             if self.audio_overflow:
@@ -851,6 +871,15 @@ class Session:
                         "time. Nothing was sent. Say it in shorter parts, or type it.",
                     )
                     return
+                if self.audio_cut:
+                    self.audio_cut = False
+                    if self.live_starting is None:
+                        await self.audio_error(
+                            "Live did not start. Say it again.",
+                            "Live mode did not start, so what was said while it connected was dropped. "
+                            "Nothing was transcribed.",
+                        )
+                        return
                 # Both are ordinary at the talk keys, not protocol errors: a
                 # tap shorter than the mic's start-up sends no PCM, and a
                 # second utterance can end while the first is transcribing.
@@ -923,9 +952,14 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
+                escape = d.get("scope") == "escape"
+                # Before stop() waits: Live must not come on after Esc twice.
+                starting = escape and self.cancel_live_start()
                 await self.stop()
-                if d.get("scope") == "escape":
+                if escape:
                     await self.live_stop()  # Esc twice ends the live session too
+                if starting:
+                    await self.live_start_stopped()
             case "routines.set":
                 if "routines" not in self.capabilities:
                     raise ValueError("routines unavailable")
@@ -946,7 +980,7 @@ class Session:
                 # The client already has a live.state with the reason; keep the
                 # session open so it can retry. Direct callers (bench) still get it.
                 with suppress(LiveStartError):
-                    await self.live_start(
+                    await self.live_begin(
                         d.get("provider"), speak=d.get("speak") is True, voice_ok=d.get("voice_ok") is True
                     )
             case "live.stop":
@@ -1608,10 +1642,25 @@ class Session:
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
     async def live_start(self, provider=None, speak=False, voice_ok=False):
-        from ..live import LIVE_VENDORS, LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
-
-        if self.live is not None or self.guard_tripped():
+        """Start Live and wait until it is on, for direct callers (bench).
+        Raises when it cannot start; returns when it was stopped meanwhile."""
+        task = await self.live_begin(provider, speak, voice_ok)
+        if task is None:
             return
+        try:
+            await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                self.cancel_live_start()
+                raise
+
+    async def live_begin(self, provider=None, speak=False, voice_ok=False) -> asyncio.Task | None:
+        """Check that Live may start, then connect in a task of the session's
+        own. A refusal is raised here, before anything connects."""
+        from ..live import fallbacks
+
+        if self.live is not None or self.live_starting is not None or self.guard_tripped():
+            return None
         self.live_starts += 1  # before any await or refusal: this attempt reports for itself
         cfg = self.cfg
         if provider is not None and not isinstance(provider, str):
@@ -1653,9 +1702,53 @@ class Session:
                 except ValueError:
                     continue
             candidates.append(alt)
+        # What was being recorded belongs to neither path any more:
+        # Live gets the microphone. The rest of it must not run alone.
+        self.audio_cut = bool(self.audio) or self.audio_overflow
+        self.drop_audio()
+        self.audio_overflow = False
+        self.live_spec = spec
+        self.live_starting = self.live_task(self.live_connect(candidates, speak))
+        return self.live_starting
+
+    def live_task(self, work) -> asyncio.Task:
+        """A task close() waits for."""
+
+        def done(task):
+            self.live_tasks.discard(task)
+            if not task.cancelled() and (exc := task.exception()) is not None:
+                # LiveStartError: the client has its live.state. ConnectionClosed: no client.
+                if not isinstance(exc, (LiveStartError, ConnectionClosed)):
+                    log(f"live: {error_text(exc)}")
+
+        task = asyncio.create_task(work)
+        self.live_tasks.add(task)
+        task.add_done_callback(done)
+        return task
+
+    def cancel_live_start(self) -> bool:
+        """Stop a Live that is still connecting; False when none is. Never
+        waits for its socket to close: a server that does not answer can hold
+        that for seconds (live_closed waits)."""
+        task, self.live_starting = self.live_starting, None
+        if task is None:
+            return False
+        self.live_held.clear()
+        self.audio_cut = False
+        task.cancel()
+        return True
+
+    async def live_start_stopped(self):
+        await self.emit("live.state", on=False, provider=redact(self.live_spec))
+
+    async def live_connect(self, candidates, speak):
+        from ..live import LIVE_VENDORS, LiveAgent, ProviderGrounder, Resolver, make_backend
+
+        me = asyncio.current_task()
+        cfg, spec = self.cfg, candidates[0]
         first_reason = ""
         for n, candidate in enumerate(candidates):
-            backend = None
+            backend = agent = None
             try:
                 # Realtime defaults to text output unless the user chose spoken replies.
                 voice = {"speak": speak} if LIVE_VENDORS.get(split_spec(candidate)[0]) == "openai" else {}
@@ -1672,7 +1765,13 @@ class Session:
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
                 await agent.start()
+                if self.live_starting is not me:  # stopped as it connected
+                    raise asyncio.CancelledError
                 break
+            except asyncio.CancelledError:
+                if backend is not None:
+                    self.live_task((agent or backend).close())
+                raise
             except Exception as exc:
                 # Say why (no key, a dead proxy) instead of a bare "cannot start".
                 # redact() scrubs URL credentials and the proxy passwords in use.
@@ -1681,23 +1780,33 @@ class Session:
                 print(f"Live startup failed ({redact(candidate)}): {reason}", file=sys.stderr, flush=True)
                 if backend is not None:
                     with suppress(Exception):  # keep the original startup error
-                        await backend.close()
+                        # Shielded: a stop now must not leave it half closed.
+                        await asyncio.shield(self.live_task(backend.close()))
+                if self.live_starting is not me:  # stopped: no other model, no second live.state
+                    raise asyncio.CancelledError from None
                 if n + 1 < len(candidates):
                     continue
+                self.live_starting = None
+                self.live_held.clear()
                 name = redact(spec)
                 await self.emit("live.state", on=False, provider=name, error=first_reason)
                 raise LiveStartError(first_reason) from None
         if n:
             log(f"Live: {redact(spec)} did not connect; using {backend.name} (same company)")
-        self.live = agent
+        self.live, self.live_starting = agent, None
         self.drop_audio()
-        self.audio_overflow = False
+        self.audio_overflow = self.audio_cut = False
+        for pcm in self.live_held:
+            agent.feed_audio(pcm)
+        self.live_held.clear()
         await self.emit("live.state", on=True, provider=backend.name, fps=backend.max_fps, audio_rate=24000)
         # Listening tells clients to drop pending commands and release held input.
-        if not self.turn_busy():
+        if self.live is agent and not self.turn_busy():
             await self.label("Listening")
 
     async def live_stop(self, notify=True, *, disconnected=False):
+        if self.cancel_live_start() and notify:
+            await self.live_start_stopped()
         agent, self.live = self.live, None
         if agent is None:
             return
@@ -1852,6 +1961,8 @@ class Session:
             tools = []
             self.drop_audio()
             self.audio_overflow = False
+            if self.live_starting is None:
+                self.audio_cut = False
             if self.live is not None:
                 # Live act/draw/delegate tools, not the one calling stop (the
                 # Live `task stop` tool runs this and must finish it).
@@ -1888,6 +1999,7 @@ class Session:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
+            cleanup.push_async_callback(self.live_closed)
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
@@ -1896,6 +2008,11 @@ class Session:
                 with suppress(asyncio.CancelledError):
                     await self.warming
             await self.stop(False)
+
+    async def live_closed(self):
+        """Wait until no Live connection of this session is left half open."""
+        while self.live_tasks:
+            await asyncio.wait(self.live_tasks)
 
     async def call(self, op, **args):
         if self.local and op == "run_task":

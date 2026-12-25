@@ -132,3 +132,98 @@ private func step(_ id: String, _ line: String) -> Step {
     let back = try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s")))
     #expect(back[0].title == title && !back[0].titleIsRedacted)
 }
+
+/// What `HistoryStore.encoded` wrote before it kept unchanged records' bytes.
+private func encodedWhole(_ t: [TaskRecord], session: String?) throws -> [TaskRecord] {
+    let d = try JSONEncoder().encode(TaskBook.retainingHistory(t, session: session).map(\.persisted))
+    return try JSONDecoder().decode([TaskRecord].self, from: d)
+}
+
+@Test func savingOnlyChangedRecordsKeepsTheSameHistory() throws {
+    var last: HistoryStore.Encoded = []
+    func check(_ t: [TaskRecord], _ what: String) throws {
+        let d = try #require(HistoryStore.encoded(t, session: "s", reusing: &last))
+        #expect(try JSONDecoder().decode([TaskRecord].self, from: d) == encodedWhole(t, session: "s"), "\(what)")
+        // One entry per kept record: nothing of a dropped or cleared task stays.
+        #expect(last.map(\.record) == TaskBook.retainingHistory(t, session: "s"), "\(what)")
+    }
+    let start = Date(timeIntervalSince1970: 0)
+    let typed = Step(id: "c_1", line: "type \"hunter2-Secret\"", text: "Typed \"hunter2-Secret\"", status: .done)
+    // Every record has the same id: older files kept the brain's task ids, which repeat.
+    var tasks = (0..<230).map { (n: Int) -> TaskRecord in
+        let run: String? = n % 3 == 0 ? nil : "old/\(n)"
+        let state = n % 50 == 0 ? "active" : "done"
+        return TaskRecord(id: "1", run: run, title: "Task \(n)", state: state, started: start.addingTimeInterval(Double(-n)),
+                          mode: "background", notes: ["note \(n)"], steps: [step("c_0", "click 1 \(n)"), typed])
+    }
+    try check([], "empty")
+    try check(tasks, "first")
+    try check(tasks, "nothing changed")
+    TaskBook.update(TaskUpdated(taskID: "7", state: "active", title: "type hunter2-Secret"), session: "s", mode: "drive", in: &tasks)
+    try check(tasks, "a new task, the oldest one dropped")
+    TaskBook.record(typed, session: "s", in: &tasks)
+    try check(tasks, "a step that makes the title a typed value")
+    tasks[0].steps[0].see = 12.5
+    try check(tasks, "a clock")
+    tasks[0].steps[0].line = "type \"abc\""
+    try check(tasks, "a step's line")
+    TaskBook.update(TaskUpdated(taskID: "7", state: "done", title: "sign in", notes: ["used abc"]), session: "s", mode: "drive", in: &tasks)
+    try check(tasks, "finished")
+    // One field at a time, on a record in the middle.
+    let edits: [(String, (inout TaskRecord) -> Void)] = [
+        ("id", { $0.id = "2" }), ("run", { $0.run = "x" }), ("no run", { $0.run = nil }), ("title", { $0.title = "new" }),
+        ("state", { $0.state = "stopped" }), ("started", { $0.started += 1 }), ("ended", { $0.ended = $0.started }),
+        ("mode", { $0.mode = "guide" }), ("notes", { $0.notes[0] = "the hunter2-Secret one" }), ("no notes", { $0.notes = [] }),
+        ("step", { $0.steps[1].waitedMs = 3 }), ("no steps", { $0.steps = [] }),
+    ]
+    for (what, edit) in edits {
+        edit(&tasks[100])
+        try check(tasks, what)
+    }
+    tasks.swapAt(3, 90)
+    try check(tasks, "order")
+    tasks.removeSubrange(20..<60)
+    try check(tasks, "removed")
+    try check([], "cleared")
+    try check(tasks, "back")
+}
+
+@Test func aRecordThatOnlyLooksEqualIsSavedAgain() throws {
+    // Swift calls both spellings of é equal; the file must hold the new one.
+    var record = TaskRecord(id: "r", run: "s/1", title: "caf\u{e9}", state: "done", started: Date(timeIntervalSince1970: 0),
+                            mode: "background", notes: ["caf\u{e9}"], steps: [step("c_1", "type \"caf\u{e9}\"")])
+    var last: HistoryStore.Encoded = []
+    _ = try #require(HistoryStore.encoded([record], session: "s", reusing: &last))
+    func saved() throws -> TaskRecord {
+        try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s", reusing: &last)))[0]
+    }
+    record.title = "cafe\u{301}"
+    #expect(Array(try saved().title.unicodeScalars) == Array("cafe\u{301}".unicodeScalars))
+    record.steps[0].line = "type \"cafe\u{301}\""
+    #expect(try saved().steps[0].line == "type [typed 5 chars]")
+    record.notes[0] = "say cafe\u{301}"
+    #expect(try saved().notes == ["say [typed 5 chars]"])
+}
+
+@Test func aRecordThatCannotBeEncodedSavesNothing() throws {
+    var record = TaskRecord(id: "r", run: "s/1", title: "t", state: "done", started: Date(timeIntervalSince1970: 0),
+                            mode: "background", steps: [step("c_1", "click 1 1")])
+    var last: HistoryStore.Encoded = []
+    record.steps[0].see = .infinity
+    #expect(HistoryStore.encoded([record], session: "s", reusing: &last) == nil)
+    record.steps[0].see = 1
+    #expect(HistoryStore.encoded([record], session: "s", reusing: &last) != nil)
+}
+
+@Test func onlyTheChangedRecordIsEncodedAgain() throws {
+    var tasks = (0..<3).map { n in
+        TaskRecord(id: "\(n)", title: "Task \(n)", state: "done", started: Date(timeIntervalSince1970: 0), mode: "background",
+                   steps: [step("c_1", "click 1 1")])
+    }
+    var last: HistoryStore.Encoded = []
+    _ = HistoryStore.encoded(tasks, session: "s", reusing: &last)
+    for i in last.indices { last[i].json = Data("\"kept\"".utf8) }  // shows whose bytes are used again
+    tasks[1].steps[0].see = 5
+    _ = HistoryStore.encoded(tasks, session: "s", reusing: &last)
+    #expect(last.map { $0.json == Data("\"kept\"".utf8) } == [true, false, true])
+}
