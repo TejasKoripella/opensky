@@ -99,9 +99,9 @@ sign() {
 }
 
 echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
-swift build -c "$CONFIG" --product FreefallApp
-swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product freefall-client
+# One build of everything but the tests: these three are all the executables,
+# and a call for each one loads and plans the package again.
+swift build -c "$CONFIG"
 BIN="$(swift build -c "$CONFIG" --show-bin-path)"
 
 make_app() {
