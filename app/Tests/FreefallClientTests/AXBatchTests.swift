@@ -269,4 +269,25 @@ import Testing
         #expect(app.scan(app.batch) == want)
         #expect(app.calls < app.handles.count * 5 / 4)
     }
+
+    // MARK: queries the brain gave up on
+
+    @MainActor @Test func aQueryOlderThanTheBrainsWaitIsSkippedAndAFreshOneAnswered() async throws {
+        var cfg = SessionConfig()
+        cfg.inputTap = false
+        cfg.captureEnabled = false
+        cfg.targetApp = "no-such-app-\(UUID().uuidString)"  // nothing is read
+        let s = ClientSession(config: cfg)
+        var answered: [String] = []
+        s.events.axQuery = { q, _, _ in answered.append(q.query_id) }
+        s.axWork.suspend()  // a slow walk is running
+        s.axQueryLimit = 0.05
+        s.answerAX(AXQuery(query_id: "old", app: nil))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        s.axQueryLimit = 30
+        s.answerAX(AXQuery(query_id: "fresh", app: nil))
+        s.axWork.resume()
+        for _ in 0..<200 where answered.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        #expect(answered == ["fresh"])
+    }
 }
