@@ -413,6 +413,10 @@ final class AppState: ObservableObject {
     @Published var chatgptSignIn: ChatGPTPlan.SignIn = .unchecked
     /// Onboarding's "Signed in on this Mac": each agent CLI's own status check (category only).
     @Published var agentAccounts: [AgentCLI: AgentAccount] = [:]
+    /// Pulled Ollama models discovered on this Mac (for Local model switching).
+    @Published var ollamaModels: [String] = []
+    /// Active pane in the Settings window (allows deep-linking to Models, Shortcuts, etc.).
+    @Published var settingsPane: SettingsView.Pane = .general
     /// The onboarding page a first run left off on (`OnboardingStep.key`), so a
     /// relaunch (macOS asks to quit and reopen after Screen Recording) resumes there.
     var onboardingResumeStep: String? {

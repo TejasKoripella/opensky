@@ -171,7 +171,64 @@ struct CanopySwitch: ToggleStyle {
 struct FormHeader: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(P.ink3)
+            .textCase(.uppercase)
+            .tracking(0.4)
+    }
+}
+
+/// Compact status pill: 6 pt dot + caption label on a softly tinted capsule.
+struct StatusPill: View {
+    let text: String
+    let color: Color
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(T.caption).foregroundStyle(P.ink2)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(Capsule().fill(color.opacity(0.11)))
+        .overlay(Capsule().stroke(color.opacity(0.22), lineWidth: 0.5))
+    }
+}
+
+/// Small metadata tag (e.g. "Recommended", "Local", "Custom").
+struct BadgeTag: View {
+    let text: String
+    var color: Color = P.canopy
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .frame(height: 19)
+            .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
+/// Clean two-line toggle row for Settings forms.
+struct SettingToggle: View {
+    let title: String
+    var subtitle: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(T.body).foregroundStyle(P.ink)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(T.callout)
+                        .foregroundStyle(P.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
 }
 
 func formatDuration(_ s: Double) -> String {

@@ -36,7 +36,8 @@ extension AppState {
             done()
         }
         checkCodexSignIn { finish() }
-        listOllamaModels { models in
+        listOllamaModels { [weak self] models in
+            self?.ollamaModels = models
             pulled = models
             finish()
         }

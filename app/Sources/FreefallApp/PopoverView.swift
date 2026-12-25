@@ -6,6 +6,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
+    var openSettingsPane: ((SettingsView.Pane) -> Void)?
     var openHistory: () -> Void = {}
     /// The tallest the box may be on the screen it opens on
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
@@ -22,6 +23,15 @@ struct PopoverView: View {
         host.sizingOptions = [.preferredContentSize]
         host.view.setFrameSize(host.preferredContentSize)
         return host
+    }
+
+    private func openPane(_ pane: SettingsView.Pane) {
+        if let openSettingsPane {
+            openSettingsPane(pane)
+        } else {
+            state.settingsPane = pane
+            openSettings()
+        }
     }
 
     var body: some View {
@@ -119,9 +129,9 @@ struct PopoverView: View {
             }
             .accessibilityElement(children: .combine)
             HStack(spacing: 10) {
-                Button(offer.title) { if !state.acceptModelOffer() { openSettings() } }.buttonStyle(PrimaryButton())
+                Button(offer.title) { if !state.acceptModelOffer() { openPane(.models) } }.buttonStyle(PrimaryButton())
                 if offer.provider != nil {
-                    Button("Other models") { openSettings() }.buttonStyle(LinkButton())
+                    Button("Other models") { openPane(.models) }.buttonStyle(LinkButton())
                 }
             }
         }
@@ -213,7 +223,7 @@ struct PopoverView: View {
             if dismissable {
                 Button("OK") { state.talkMovedNote = nil }.buttonStyle(LinkButton())
             } else {
-                Button("Change") { openSettings() }.buttonStyle(LinkButton())
+                Button("Change") { openPane(.shortcuts) }.buttonStyle(LinkButton())
             }
         }
     }
@@ -266,8 +276,93 @@ struct PopoverView: View {
         }
     }
 
+    /// Quick model switcher: current provider's models + other ready providers.
+    var modelRow: some View {
+        let currentProvider = BrainLaunch.provider(named: state.provider)
+        let currentOptions = state.modelOptions(for: state.provider)
+        let readyOthers = state.readyProviders.filter { $0.name != state.provider }
+        let moreProviders = BrainLaunch.providers.filter { p in
+            p.name != state.provider && !readyOthers.contains(where: { $0.name == p.name })
+        }
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(currentProvider.scripted ? P.hold : (state.providerAvailability(state.provider).isReady ? P.sky : P.hold))
+                .frame(width: 6, height: 6)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Model").font(T.label).foregroundStyle(P.ink)
+                Text(state.provider).font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Section(state.provider) {
+                    ForEach(currentOptions) { opt in
+                        Button {
+                            state.switchModel(provider: state.provider, model: opt.id)
+                        } label: {
+                            if opt.id.lowercased() == state.model.lowercased() {
+                                Label(opt.name, systemImage: "checkmark")
+                            } else {
+                                Text(opt.name)
+                            }
+                        }
+                    }
+                }
+                if !readyOthers.isEmpty {
+                    Divider()
+                    Section("Ready providers") {
+                        ForEach(readyOthers, id: \.name) { p in
+                            let opts = state.modelOptions(for: p.name)
+                            if opts.count <= 1 {
+                                Button(p.name) { state.switchModel(provider: p.name) }
+                            } else {
+                                Menu(p.name) {
+                                    ForEach(opts) { opt in
+                                        Button(opt.name) { state.switchModel(provider: p.name, model: opt.id) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !moreProviders.isEmpty {
+                    Divider()
+                    Menu("More providers") {
+                        ForEach(moreProviders, id: \.name) { p in
+                            let availability = state.providerAvailability(p.name)
+                            Button("\(p.name) · \(availability.label)") {
+                                state.switchModel(provider: p.name)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button("Model Settings…") { openPane(.models) }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(state.activeModelLabel)
+                        .font(T.caption.weight(.semibold))
+                        .foregroundStyle(P.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(P.ink3)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surfaceSunken))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.segment).stroke(P.hairlineStrong, lineWidth: 0.5))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Switch model: \(state.provider), \(state.activeModelLabel)")
+        }
+    }
+
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
+            modelRow
             handsFreeToggle
             liveToggle.padding(.bottom, 3)
             ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
