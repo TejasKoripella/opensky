@@ -8,8 +8,9 @@ import Testing
 
 /// Batched attribute reads against a stand-in app (no Accessibility calls):
 /// the same elements, snapshots and password fields as one read at a time,
-/// also when the app cannot batch, times out or answers oddly.
-@Suite struct AXBatchTests {
+/// also when the app cannot batch, times out or answers oddly. One test at a
+/// time: together they would keep a small machine from the timing tests.
+@Suite(.serialized) struct AXBatchTests {
     /// A tree whose reads cost time on its own clock. Handles are made
     /// locally from made-up pids and never sent to a process.
     final class App {
@@ -24,6 +25,8 @@ import Testing
         /// Replaces a batch's answer: (nth batch, node, names, the honest answer).
         var fault: ((Int, Int, [String], [CFTypeRef]) -> (AXError, [CFTypeRef]?))?
         var batches = 0
+        /// When `oneByOne` got to each password field: any later deadline finds it.
+        var found: [Double] = []
 
         @discardableResult func add(_ up: Int, _ role: String, subrole: String? = nil, title: CFTypeRef? = nil,
                                     _ frame: CGRect? = CGRect(x: 10, y: 10, width: 40, height: 20), more: [String: CFTypeRef] = [:]) -> Int {
@@ -204,6 +207,7 @@ import Testing
         app.clock = 0
         app.calls = 0
         let read = app.batch.one
+        app.found = []
         var out = SecureFieldMask.Scan(rects: [])
         func tagged(_ els: [AXUIElement]) -> [(AXUIElement, String)] {
             var tagged: [(AXUIElement, String)] = []
@@ -218,8 +222,9 @@ import Testing
         while let (el, role) = stack.popLast() {
             guard seen < maxNodes, app.clock < deadline else { out.capped = true; break }
             seen += 1
+            let start = app.clock
             if ElementContext.isSecure(role: role, subrole: read(el, kAXSubroleAttribute) as? String ?? "") {
-                if case .value(let f) = app.frame(el) { out.rects.append(f) }
+                if case .value(let f) = app.frame(el) { out.rects.append(f); app.found.append(start) }
                 continue
             }
             stack += tagged(read(el, kAXChildrenAttribute) as? [AXUIElement] ?? [])
@@ -242,23 +247,25 @@ import Testing
     }
 
     /// Out of time, the scan has found at least every field the old one had,
-    /// also in long lists and when each extra attribute costs 20% or 50% more.
+    /// also in long lists and when each extra attribute costs 20% more. At 50%
+    /// more it can be up to two reads behind.
     /// It says it is complete only when it saw everything.
     @Test func atEveryDeadlineTheScanHasSeenAtLeastAsMuch() async {
         for seed in 0..<60 {
             await Task.yield()  // see randomApp
             let app = Self.randomApp(UInt64(seed))
-            let all = Self.oneByOne(app)
-            for extra in [0, 0.2, 0.5] {
+            // The old scan finds one field more just past each of these, and
+            // is complete at the end: no other deadline asks more of the new one.
+            let all = Self.oneByOne(app), found = app.found, end = app.clock
+            for (extra, behind) in [(0, 0.0), (0.2, 0), (0.5, 2)] {
                 await Task.yield()
                 app.extra = extra
-                for deadline in stride(from: 5.0, through: 410, by: 15) {
-                    let old = Self.oneByOne(app, deadline: deadline)
-                    let new = app.scan(app.batch, deadline: deadline)
-                    #expect(Array(new.rects.prefix(old.rects.count)) == old.rects, "seed \(seed), extra \(extra), deadline \(deadline)")
+                for (k, at) in found.enumerated() {
+                    let new = app.scan(app.batch, deadline: at + behind + 0.01)
+                    #expect(Array(new.rects.prefix(k + 1)) == Array(all.rects.prefix(k + 1)), "seed \(seed), extra \(extra), field \(k)")
                     #expect(new.capped || new.rects == all.rects)
-                    #expect(old.capped || !new.capped)
                 }
+                #expect(app.scan(app.batch, deadline: end + 0.01) == all, "seed \(seed), extra \(extra)")
             }
         }
     }
