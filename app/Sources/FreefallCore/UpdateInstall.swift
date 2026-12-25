@@ -12,12 +12,10 @@ public enum UpdateInstall {
         public var valid: Bool
         public var teamID: String?
         public var adhoc: Bool
-        public var identifier: String?
-        public init(valid: Bool, teamID: String?, adhoc: Bool, identifier: String? = nil) {
+        public init(valid: Bool, teamID: String?, adhoc: Bool) {
             self.valid = valid
             self.teamID = teamID
             self.adhoc = adhoc
-            self.identifier = identifier
         }
         public static let unsigned = Signature(valid: false, teamID: nil, adhoc: false)
     }
@@ -63,8 +61,7 @@ public enum UpdateInstall {
             let team = dict[kSecCodeInfoTeamIdentifier as String] as? String
             let codeFlags = (dict[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
             let adhoc = codeFlags & SecCodeSignatureFlags.adhoc.rawValue != 0
-            return Signature(valid: valid, teamID: team, adhoc: adhoc,
-                             identifier: dict[kSecCodeInfoIdentifier as String] as? String)
+            return Signature(valid: valid, teamID: team, adhoc: adhoc)
         }
     }
 
@@ -252,21 +249,19 @@ public final class UpdateInstaller {
             try? fm.removeItem(at: staged)
             throw UpdateInstall.Failure("Could not copy the new version next to Freefall: \(error.localizedDescription)")
         }
+        let note: String?
         do {
-            try check(staged: staged, runningApp: runningApp, expectedVersion: expectedVersion,
-                      manifestTeamID: manifestTeamID)
+            note = try check(staged: staged, runningApp: runningApp, expectedVersion: expectedVersion,
+                             manifestTeamID: manifestTeamID)
         } catch {
             try? fm.removeItem(at: staged)
             throw error
         }
-        let (running, candidate) = signaturePair(runningApp: runningApp, staged: staged)
-        let note: String?
-        if case .accept(let n) = UpdateInstall.trust(running: running, candidate: candidate,
-                                                      manifestTeamID: manifestTeamID) { note = n } else { note = nil }
         return Staged(app: staged, version: expectedVersion, note: note, manifestTeamID: manifestTeamID)
     }
 
-    func check(staged: URL, runningApp: URL, expectedVersion: String, manifestTeamID: String?) throws {
+    @discardableResult
+    func check(staged: URL, runningApp: URL, expectedVersion: String, manifestTeamID: String?) throws -> String? {
         let new = Self.bundleInfo(staged), old = Self.bundleInfo(runningApp)
         guard let id = new.id, id == old.id else {
             throw UpdateInstall.Failure("The downloaded app is not Freefall (\(new.id ?? "no bundle id")), so it was not installed.")
@@ -279,7 +274,7 @@ public final class UpdateInstaller {
         }
         let (running, candidate) = signaturePair(runningApp: runningApp, staged: staged)
         switch UpdateInstall.trust(running: running, candidate: candidate, manifestTeamID: manifestTeamID) {
-        case .accept: return
+        case .accept(let note): return note
         case .refuse(let why): throw UpdateInstall.Failure(why)
         }
     }

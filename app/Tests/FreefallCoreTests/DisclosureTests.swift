@@ -204,12 +204,12 @@ import Testing
         #expect(!consent.covers(remote))
         // Where the brain reads it: the variable first, then the config file.
         let toml = "provider = \"ollama:x\"\n[base_urls]\nollama = \"http://gpu-box.example.net:11434/v1\" # remote\n"
-        #expect(Disclosure.ollamaBaseURL(env: [:], configText: toml) == "http://gpu-box.example.net:11434/v1")
-        #expect(Disclosure.ollamaBaseURL(env: ["FREEFALL_OLLAMA_BASE_URL": "http://10.0.0.5/v1"], configText: toml)
+        #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: toml) == "http://gpu-box.example.net:11434/v1")
+        #expect(Disclosure.baseURL(vendor: "ollama", env: ["FREEFALL_OLLAMA_BASE_URL": "http://10.0.0.5/v1"], configText: toml)
             == "http://10.0.0.5/v1")
-        #expect(Disclosure.ollamaBaseURL(env: [:], configText: "base_urls.ollama = 'http://h/v1'\n") == "http://h/v1")
-        #expect(Disclosure.ollamaBaseURL(env: [:], configText: "[base_urls]\nopenai = \"x\"\n") == nil)
-        #expect(Disclosure.ollamaBaseURL(env: [:], configText: nil) == nil)
+        #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: "base_urls.ollama = 'http://h/v1'\n") == "http://h/v1")
+        #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: "[base_urls]\nopenai = \"x\"\n") == nil)
+        #expect(Disclosure.baseURL(vendor: "ollama", env: [:], configText: nil) == nil)
     }
 
     /// Stored as the accepted set; an install that accepted the old plain

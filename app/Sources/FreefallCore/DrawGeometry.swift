@@ -53,7 +53,7 @@ public enum DrawGeometry {
         case .line, .arrow:
             guard n.count == 4 else { return nil }
             let a = g(n[0], n[1]), b = g(n[2], n[3])
-            return DrawPlacement(rect: bounding([a, b]), points: [a, b], anchor: label(forArrowFrom: a, to: b))
+            return DrawPlacement(rect: bounding([a, b]), points: [a, b], anchor: a)
         case .stroke:
             let pts = stride(from: 0, to: n.count - 1, by: 2).map { g(n[$0], n[$0 + 1]) }
             return DrawPlacement(rect: bounding(pts), points: pts)
@@ -123,8 +123,6 @@ public enum DrawGeometry {
         let t = min(tx, ty, 1)
         return CGPoint(x: c.x + dx * t, y: c.y + dy * t)
     }
-
-    static func label(forArrowFrom a: CGPoint, to b: CGPoint) -> CGPoint { a }
 
     public static func bounding(_ pts: [CGPoint]) -> CGRect {
         guard let f = pts.first else { return .null }
@@ -274,13 +272,13 @@ public struct DrawItem: Identifiable, Equatable, Sendable {
     public var name: String? { spec.id }
     public var keep: Bool { until == .infinity }
 
-    public init(id: String = UUID().uuidString, spec: DrawSpec, place: DrawPlacement, start: Double, life: Double = DrawLimits.life,
+    public init(id: String = UUID().uuidString, spec: DrawSpec, place: DrawPlacement, start: Double,
                 drawTime: Double = 0.45, window: UInt32? = nil, onElement: Bool = false) {
         self.id = id
         self.spec = spec
         self.place = place
         self.start = start
-        self.until = spec.keep || spec.shape == .answer ? .infinity : start + drawTime + life
+        self.until = spec.keep || spec.shape == .answer ? .infinity : start + drawTime + DrawLimits.life
         self.drawTime = drawTime
         self.window = window
         self.onElement = onElement
@@ -393,10 +391,6 @@ public struct DrawBoard: Equatable, Sendable {
     public mutating func setPlace(id: String, _ place: DrawPlacement) {
         if let i = items.firstIndex(where: { $0.id == id }) { items[i].place = place }
     }
-
-    /// The window went away (closed, minimized): its drawings go too.
-    @discardableResult
-    public mutating func drop(window: UInt32) -> [DrawItem] { dismiss(window: window) }
 }
 
 // MARK: - Displays: one overlay panel per display
@@ -432,12 +426,6 @@ public enum OverlayGeometry {
     static func distance(_ p: CGPoint, _ r: CGRect) -> Double {
         let dx = max(r.minX - p.x, 0, p.x - r.maxX), dy = max(r.minY - p.y, 0, p.y - r.maxY)
         return hypot(dx, dy)
-    }
-
-    /// Snap a coordinate to the display's pixel grid (crisp 1-device-pixel lines on Retina).
-    public static func pixelAligned(_ v: Double, scale: Double) -> Double {
-        guard scale > 0 else { return v }
-        return (v * scale).rounded() / scale
     }
 
     /// Keep a `size` box near `anchor` inside `bounds` (16 pt margin): to the

@@ -15,7 +15,7 @@ public enum ElementContext {
     /// “Report 12”? This cannot be undone." is a delete. Titled groups are
     /// not: a settings pane titled "Notifications for sent mail" would make
     /// every switch in it ask.
-    public static func isDialog(role: String, subrole: String, title: String) -> Bool {
+    public static func isDialog(role: String, subrole: String) -> Bool {
         role == "AXSheet" || role == "AXDialog" || subrole == "AXDialog" || subrole == "AXSystemDialog"
             || subrole == "AXApplicationDialog" || subrole == "AXApplicationAlertDialog"
     }
@@ -100,7 +100,7 @@ public enum ElementContext {
         while let a = p, depth < maxDepth {
             depth += 1
             let own = a.title.isEmpty ? a.label : a.title
-            if isDialog(role: a.role, subrole: a.subrole, title: own) { return dialogText(of: a, title: own) }
+            if isDialog(role: a.role, subrole: a.subrole) { return dialogText(of: a, title: own) }
             if a.role == "AXWindow" || a.role == "AXApplication" { return "" }
             p = a.parent
         }

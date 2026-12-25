@@ -277,7 +277,7 @@ struct OnboardingView: View {
     }
 
     var skipHint: String {
-        if let target = flow.skipTarget(facts) { return "Keeps the defaults and goes to \(target.name)" }
+        if let target = flow.skipTarget() { return "Keeps the defaults and goes to \(target.name)" }
         return "Keeps the defaults and finishes setup"
     }
 

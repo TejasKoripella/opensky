@@ -6,14 +6,13 @@ import Testing
 /// its name (tests/test_gate_bypasses.py replays the brain side).
 @Suite struct ElementContextTests {
     @Test func sheetsDialogsAndAlertsAreDialogsButTitledGroupsAreNot() {
-        #expect(ElementContext.isDialog(role: "AXSheet", subrole: "", title: ""))
-        #expect(ElementContext.isDialog(role: "AXWindow", subrole: "AXDialog", title: ""))
-        #expect(ElementContext.isDialog(role: "AXWindow", subrole: "AXSystemDialog", title: ""))
-        #expect(!ElementContext.isDialog(role: "AXGroup", subrole: "", title: "Delete account"))
-        #expect(!ElementContext.isDialog(role: "AXGroup", subrole: "", title: ""))
-        #expect(ElementContext.isDialog(role: "AXGroup", subrole: "AXApplicationDialog", title: ""))
-        #expect(ElementContext.isDialog(role: "AXGroup", subrole: "AXApplicationAlertDialog", title: ""))
-        #expect(!ElementContext.isDialog(role: "AXWindow", subrole: "AXStandardWindow", title: "Delete files"))
+        #expect(ElementContext.isDialog(role: "AXSheet", subrole: ""))
+        #expect(ElementContext.isDialog(role: "AXWindow", subrole: "AXDialog"))
+        #expect(ElementContext.isDialog(role: "AXWindow", subrole: "AXSystemDialog"))
+        #expect(!ElementContext.isDialog(role: "AXGroup", subrole: ""))
+        #expect(ElementContext.isDialog(role: "AXGroup", subrole: "AXApplicationDialog"))
+        #expect(ElementContext.isDialog(role: "AXGroup", subrole: "AXApplicationAlertDialog"))
+        #expect(!ElementContext.isDialog(role: "AXWindow", subrole: "AXStandardWindow"))
     }
 
     @Test func dialogTextIsTitleThenTextsOnOneCappedLine() {

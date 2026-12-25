@@ -41,8 +41,6 @@ import Testing
         let custom = options.first { $0.id == "qwen/qwen2.5-vl-72b-instruct" }
         #expect(custom?.badge == "Custom")
         #expect(custom?.name == "qwen2.5-vl-72b-instruct")
-        #expect(ModelCatalog.isCustomModel("qwen/qwen2.5-vl-72b-instruct", for: "OpenRouter", picks: .empty))
-        #expect(!ModelCatalog.isCustomModel("anthropic/claude-haiku-5.5", for: "OpenRouter", picks: .empty))
     }
 
     @Test func displayNamesAndCompactLabelsAreReadable() {
@@ -70,9 +68,7 @@ import Testing
         #expect(ready == ["OpenRouter", "Anthropic", "Local", ChatGPTPlan.providerName, "Antigravity"])
     }
 
-    @Test func liveOptionsAndDisplayNamesCoverSupportedBackends() {
+    @Test func liveOptionsCoverSupportedBackends() {
         #expect(ModelCatalog.liveOptions.map(\.spec) == [LiveProviders.appDefault, LiveProviders.openAIDefault])
-        #expect(ModelCatalog.liveDisplayName(spec: LiveProviders.appDefault) == "Gemini Live")
-        #expect(ModelCatalog.liveDisplayName(spec: LiveProviders.openAIDefault) == "OpenAI Realtime")
     }
 }

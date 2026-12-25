@@ -136,7 +136,7 @@ public enum AXSearch {
             if !AXNode.textRoles.contains(role) {
                 let own = title.isEmpty ? label : title
                 let childAncestor = ElementContext.ancestor(role: role, ownName: own, inherited: ancestor)
-                let childDialog = ElementContext.isDialog(role: role, subrole: subrole, title: own) ? dialogText(n, title: own) : dialog
+                let childDialog = ElementContext.isDialog(role: role, subrole: subrole) ? dialogText(n, title: own) : dialog
                 stack.append(contentsOf: v.children.reversed().map { (AXNode($0), childAncestor, childDialog, layer, false) })
             }
         }
@@ -216,7 +216,7 @@ public enum AXSearch {
             depth += 1
             let own = n.title.isEmpty ? n.label : n.title
             if title.isEmpty, n.role != "AXWindow", !own.isEmpty { title = String(own.prefix(ElementContext.nameLimit)) }
-            if context.isEmpty, ElementContext.isDialog(role: n.role, subrole: n.subrole, title: own) {
+            if context.isEmpty, ElementContext.isDialog(role: n.role, subrole: n.subrole) {
                 context = dialogText(n, title: own)
             }
             if !title.isEmpty && !context.isEmpty { break }

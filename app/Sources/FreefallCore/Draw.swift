@@ -330,7 +330,7 @@ public enum DrawParser {
                     throw Failure.bad("\(verb) needs X Y then 1-\(DrawLimits.maxInkMoves) moves DX DY")
                 }
             case .erase:
-                if n == 0 && spec.id != nil && spec.color == nil && !spec.keep && spec.icon == nil {
+                if n == 0 && spec.id != nil && spec.color == nil && !spec.keep {
                 } else if n != 4 || spec.id != nil || spec.color != nil || spec.keep {
                     throw Failure.bad(needs[.erase]!)
                 }
