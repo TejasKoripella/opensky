@@ -23,6 +23,11 @@ from .openai_compatible import OpenAICompatibleProvider
 REASONING_HEADROOM = 2048
 MANDATORY_REASONING = {"effort": "low", "exclude": True}
 
+# Minimum system-prompt length (characters) before marking it for Anthropic
+# prompt caching on OpenRouter. Anthropic requires >= 1,024 tokens (~3,500+
+# chars) for a cacheable prefix; short Guide prompts stay plain strings.
+ANTHROPIC_CACHE_MIN_CHARS = 3500
+
 
 def reasoning_mandatory(exc: ProviderError) -> bool:
     """OpenRouter refused `reasoning: {enabled: false}` for this model."""
@@ -51,6 +56,21 @@ class OpenRouterProvider(OpenAICompatibleProvider):
             # Keep latency low: no reasoning tokens unless the model requires them.
             p["reasoning"] = {"enabled": False}
         p["usage"] = {"include": True}
+        if self.model.startswith("anthropic/"):
+            for msg in p["messages"]:
+                content = msg.get("content")
+                if (
+                    msg.get("role") == "system"
+                    and isinstance(content, str)
+                    and len(content) >= ANTHROPIC_CACHE_MIN_CHARS
+                ):
+                    msg["content"] = [
+                        {
+                            "type": "text",
+                            "text": content,
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ]
         return p
 
     async def stream(

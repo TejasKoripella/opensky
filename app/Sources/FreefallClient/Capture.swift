@@ -268,8 +268,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         var filter: SCContentFilter?
     }
 
+    /// All on-screen windows (excluding desktop elements), front to back. Replaceable in tests.
+    var onScreenWindows: () -> [[String: Any]] = { ScreenCapturer.onScreenWindowList() }
     /// The bound app's on-screen normal windows (Quartz points). Replaceable in tests.
-    var appWindows: (pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] = { ScreenCapturer.windowBounds(pid: $0) }
+    var appWindows: ((pid_t) -> [(x: Double, y: Double, w: Double, h: Double)])?
     /// Every connected display. Replaceable in tests.
     var displays: () -> [DisplayGeometry] = { Displays.all() }
     /// The display a move is waiting for; every frame is dropped meanwhile.
@@ -311,7 +313,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// move keeps dropping and is tried again a second later.
     /// Returns true while a move is in progress. Runs on the capture queue.
     func followDisplay(_ id: ProcessIdentity) -> Bool {
-        guard let dest = Self.movedDisplay(from: fullDisplay.id, displays: displays(), windows: appWindows(id.pid)) else {
+        guard let dest = Self.movedDisplay(from: fullDisplay.id, displays: displays(), windows: resolvedAppWindows(pid: id.pid)) else {
             movingTo = nil  // back on (or partly on) the capture display, or hidden: no move
             return false
         }
@@ -494,10 +496,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// Password manager windows on screen now (Quartz points), blacked out
     /// with the password fields. Replaceable in tests.
-    var passwordManagerWindows: () -> [CGRect] = {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        return PasswordManagers.rects(list ?? []) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-    }
+    var passwordManagerWindows: (() -> [CGRect])?
 
     /// The list read for the previous frame: it was current before this
     /// frame's pixels were captured.
@@ -506,11 +505,23 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// The windows read before this frame was captured (the last read) and
     /// now, after it arrived: a vault that opened or closed in between is
     /// blacked out either way.
-    func hiddenWindows() -> [CGRect] {
+    func hiddenWindows(in snapshot: [[String: Any]]? = nil) -> [CGRect] {
         guard options.hidePasswordManagers else { return [] }
-        let now = passwordManagerWindows()
+        let now: [CGRect]
+        if let passwordManagerWindows {
+            now = passwordManagerWindows()
+        } else {
+            now = PasswordManagers.rects(snapshot ?? onScreenWindows()) {
+                NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+            }
+        }
         defer { lastPasswordManagerWindows = now }
         return lastPasswordManagerWindows + now
+    }
+
+    func resolvedAppWindows(pid: pid_t, in snapshot: [[String: Any]]? = nil) -> [(x: Double, y: Double, w: Double, h: Double)] {
+        if let appWindows { return appWindows(pid) }
+        return Self.windowBounds(pid: pid, in: snapshot ?? onScreenWindows())
     }
 
     /// The fields to mask, or nil when this frame is held.
@@ -693,9 +704,11 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // alive, and only the pixels inside its own window rectangles,
             // whatever the capture filter returned. No window here: send nothing.
             guard let id = bound, boundAlive(id), let fields = maskFields(.app(id.pid)) else { return }
-            let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields + hiddenWindows(), width: width, height: height,
-                                      area: area)
-            guard let out = Self.maskedJPEG(image, windows: appWindows(id.pid),
+            let needsSnapshot = (options.hidePasswordManagers && passwordManagerWindows == nil) || appWindows == nil
+            let snapshot = needsSnapshot ? onScreenWindows() : nil
+            let image = Self.redacted(CIImage(cvPixelBuffer: pb), fields: fields + hiddenWindows(in: snapshot),
+                                      width: width, height: height, area: area)
+            guard let out = Self.maskedJPEG(image, windows: resolvedAppWindows(pid: id.pid, in: snapshot),
                                             width: width, height: height, area: area, quality: options.jpegQuality, context: ci)
             else { return }
             windows = out.windows
@@ -722,12 +735,18 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return false
     }
 
+    /// On-screen windows (excluding desktop elements), front to back.
+    static func onScreenWindowList() -> [[String: Any]] {
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+    }
+
     /// On-screen normal windows of one process, Quartz global points.
     static func windowBounds(pid: pid_t) -> [(x: Double, y: Double, w: Double, h: Double)] {
-        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
-        return info.compactMap { w in
+        windowBounds(pid: pid, in: onScreenWindowList())
+    }
+
+    static func windowBounds(pid: pid_t, in info: [[String: Any]]) -> [(x: Double, y: Double, w: Double, h: Double)] {
+        info.compactMap { w in
             guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return nil }
             return (Double(b["X"] ?? 0), Double(b["Y"] ?? 0), Double(b["Width"] ?? 0), Double(b["Height"] ?? 0))

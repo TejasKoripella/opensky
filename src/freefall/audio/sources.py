@@ -6,9 +6,17 @@ from __future__ import annotations
 import array
 import asyncio
 import os
+import warnings
 import wave
 from pathlib import Path
 from typing import AsyncIterator
+
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        import audioop as _audioop
+except ImportError:  # Python 3.13+
+    _audioop = None
 
 CHUNK_MS = 30
 
@@ -29,6 +37,8 @@ def read_wav(path: str | Path) -> tuple[bytes, int]:
             raise ValueError("truncated PCM WAV: incomplete final frame")
     if ch == 1:
         return data, rate
+    if ch == 2 and _audioop is not None:
+        return _audioop.tomono(data, 2, 0.5, 0.5), rate
     samples = array.array("h")
     samples.frombytes(data)
     mono = array.array("h", (sum(samples[i : i + ch]) // ch for i in range(0, len(samples), ch)))
@@ -49,15 +59,27 @@ def write_wav(path: str | Path, pcm: bytes, rate: int) -> None:
 
 def resample(pcm: bytes, src: int, dst: int) -> bytes:
     """Linear resampling of mono PCM16, good enough for speech."""
-    if src == dst:
+    if src == dst or not pcm:
         return pcm
-    s = array.array("h")
-    s.frombytes(pcm)
-    n = int(len(s) * dst / src)
+    n_in = len(pcm) // 2
+    n = int(n_in * dst / src)
+    if n <= 0:
+        return b""
     if src > dst > 0 and src % dst == 0:
         # Every output lands on an input sample. Keep the same floor length.
+        s = array.array("h")
+        s.frombytes(pcm)
         step = src // dst
         return s[: n * step : step].tobytes()
+    if _audioop is not None and src > 0 and dst > 0 and len(pcm) % 2 == 0:
+        # Repeat the last sample on upsampling so ratecv has the final boundary
+        # sample needed to match the exact output length `n`.
+        src_pcm = pcm if src >= dst else pcm + pcm[-2:]
+        out, _ = _audioop.ratecv(src_pcm, 2, 1, src, dst, None)
+        if len(out) >= 2 * n:
+            return out[: 2 * n]
+    s = array.array("h")
+    s.frombytes(pcm)
     out = array.array("h", [0]) * n
     if 2 * src == 3 * dst:
         # 24 kHz to 16 kHz: each triple yields its first sample and the midpoint

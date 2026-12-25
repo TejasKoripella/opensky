@@ -363,11 +363,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let label = activity.displayLabel
         let word = label == .idle ? "" : ", \(label.word)"
         if state.status == .connected {
+            let recipients = state.recipients(includeLive: state.live)
+            let title = Disclosure.menuBarTitle(capture: state.captureMode, targetApp: state.sharedApp,
+                                                recipients: recipients, active: activity.isActive)
+            let sending = Disclosure.indicator(capture: state.captureMode, targetApp: state.sharedApp,
+                                               recipients: recipients, active: activity.isActive,
+                                               voiceLocal: state.voiceStaysLocal && !state.live)
             item.length = NSStatusItem.variableLength
             b.imagePosition = .imageLeading
-            b.title = " " + state.menuBarTitle
-            b.toolTip = "\(state.sendingText). Hold \(state.companion.talk.display) to talk."
-            b.setAccessibilityLabel("Freefall\(word). \(state.sendingText)")
+            b.title = " " + title
+            b.toolTip = "\(sending). Hold \(state.companion.talk.display) to talk."
+            b.setAccessibilityLabel("Freefall\(word). \(sending)")
         } else {
             item.length = NSStatusItem.squareLength
             b.title = ""

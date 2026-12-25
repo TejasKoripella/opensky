@@ -523,6 +523,7 @@ class Engine:
         self.ring: FrameRing = parts.capturer.ring
         self.loop: asyncio.AbstractEventLoop | None = None
         self.brain: DeskBrain | None = None
+        self._task_on = False  # from _begin, before there is a brain, to _task_over
         self.killswitch = KillSwitch()
         self.chaser = ThreadPoolExecutor(1, thread_name_prefix="freefall-clicks")
         self.monitor = None
@@ -614,7 +615,10 @@ class Engine:
                 raise RuntimeError(why) from exc
 
     def _user_input(self, kind: str, keycode: int | None = None, at: float | None = None) -> None:
-        """On the monitor's thread."""
+        """On the monitor's thread, for every key, click and mouse move on this
+        computer, up to a thousand a second."""
+        if not self._task_on:
+            return  # there is nothing to pause: do not wake the loop
         at = time.monotonic() if at is None else at
         if self.loop is not None:
             self.loop.call_soon_threadsafe(self._took_over, kind, keycode, at)
@@ -883,12 +887,16 @@ class Engine:
 
     def _begin(self) -> float:
         """A clean start for a task or a batch of lines from outside."""
+        self._task_on = True
         self._arm(KillSwitch())
         self._steps = 0
         self.quiet = 0
         self.focused, self.names_focus, self.no_focus_told = None, False, False
         self.declined = False
         return time.monotonic()
+
+    def _task_over(self) -> None:
+        self.brain, self._task_on = None, False
 
     def _arm(self, killswitch: KillSwitch) -> None:
         self.killswitch = killswitch
@@ -951,7 +959,7 @@ class Engine:
             return result
         finally:
             said = " ".join(self.brain.said[-2:]) if self.brain is not None else ""
-            self.brain = None
+            self._task_over()
             self.agent_run = None
             self.instant_lines = None
             self.parts.capturer.fps = IDLE_FPS
@@ -1210,8 +1218,8 @@ class Engine:
         if self.busy:
             raise ValueError("busy, stop the active task first")
         started, why, did = self._begin(), "", []
-        self.brain = b = self._make_brain(self.killswitch)
         try:
+            self.brain = b = self._make_brain(self.killswitch)
             self.tell("task", text="Steps from another agent")
             self.tell("state", state="working")
             if not await self._fresh_frame():
@@ -1226,7 +1234,7 @@ class Engine:
             why = why or error_text(exc, limit=200)
             raise
         finally:
-            self.brain = None
+            self._task_over()
             self.parts.capturer.fps = IDLE_FPS
             status = "stopped" if self.killswitch.stopped else "error" if why else "done"
             self.tell("ended", status=status, text=why, seconds=round(time.monotonic() - started, 1))

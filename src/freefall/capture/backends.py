@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from typing import Any
 
 from PIL import Image
 
@@ -136,6 +137,12 @@ class SCKBackend:
 
 
 class MSSBackend:
+    """Copies the whole screen each time. When every pixel is as it was, the
+    last picture is handed out again, so nobody shrinks and compares it twice.
+
+    A picture that is handed out again is the same object: do not draw on it.
+    """
+
     name = "mss"
 
     def __init__(self) -> None:
@@ -144,6 +151,12 @@ class MSSBackend:
         # mss objects are thread-affine on Windows (capture runs on the
         # Capturer thread), so create one per grab instead of sharing it.
         self._mss = mss.MSS
+        # The last screen as it was copied, what it was made for, and its picture.
+        self._last: tuple[Any, tuple, Image.Image] | None = None
+
+    def forget(self) -> None:
+        """Free the last screen (8 MB at 1080p): another backend serves now."""
+        self._last = None
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
         region = {
@@ -152,21 +165,31 @@ class MSSBackend:
             "width": int(display.width_pt),
             "height": int(display.height_pt),
         }
-        return downscale(self._shot(region), max_edge)
+        size, pixels = self._copy(region)
+        made_for = (tuple(region.values()), size, max_edge)
+        last = self._last  # read once: forget() may come from another thread
+        if last is not None and last[1] == made_for and last[0] == pixels:
+            return last[2]
+        picture = downscale(Image.frombytes("RGB", size, pixels, "raw", "BGRX"), max_edge)
+        self._last = pixels, made_for, picture
+        return picture
 
     def grab_region(self, x: int, y: int, w: int, h: int) -> Image.Image:
         """Part of the desktop in desktop pixels, at full size."""
-        return self._shot({"left": int(x), "top": int(y), "width": int(w), "height": int(h)})
+        size, pixels = self._copy({"left": int(x), "top": int(y), "width": int(w), "height": int(h)})
+        return Image.frombytes("RGB", size, pixels, "raw", "BGRX")
 
-    def _shot(self, region: dict) -> Image.Image:
+    def _copy(self, region: dict) -> tuple[tuple[int, int], Any]:
+        """(size, BGRX pixels) of this part of the desktop, a buffer of our own."""
         with self._mss() as sct:
             shot = sct.grab(region)
         # ScreenShot.bgra copies the whole buffer. Pillow can read raw directly
-        # and still give us an independent RGB image.
+        # and still give us an independent RGB image. mss makes a new buffer
+        # for each screenshot, so it can be kept to compare with the next.
         pixels = getattr(shot, "raw", None)
         if pixels is None:
             pixels = shot.bgra
-        return Image.frombytes("RGB", shot.size, pixels, "raw", "BGRX")
+        return tuple(shot.size), pixels
 
 
 def _open_duplication(x: int, y: int, w: int, h: int):
@@ -265,12 +288,18 @@ class DXGIBackend:
                         if self._picture.size != size:
                             picture, self._picture = self._picture, None
                             return picture
+                    self._forget_fallback()
                     self.name = "dxgi"
                     return self._picture
                 except Exception:
                     self._failed()
             self.name = "mss"
             return self.fallback.grab(display, max_edge)
+
+    def _forget_fallback(self) -> None:
+        forget = getattr(self.fallback, "forget", None)
+        if forget is not None:
+            forget()
 
     def grab_region(self, x: int, y: int, w: int, h: int) -> Image.Image:
         """Part of the desktop as it is now, in desktop pixels, at full size."""

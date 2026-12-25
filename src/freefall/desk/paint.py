@@ -15,11 +15,22 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from PIL import Image
 
 from . import look
 from .look import RGB, Theme, Type, mix
+
+
+@lru_cache(64)
+def _scale_lut(strong: float) -> tuple[int, ...]:
+    return tuple(round(i * strong) for i in range(256))
+
+
+@lru_cache(256)
+def _scaled_ring(d: int, thick: float, strong: float) -> Image.Image:
+    return look.ring(d, thick).point(_scale_lut(strong))
 
 # Sizes at 100 %.
 WIDE, ROW = 380, 52
@@ -258,7 +269,7 @@ class Painter:
             return
         d = self.p(250)
         strong = 0.13 if self.theme.dark else 0.10
-        mask = look.glow(d).point([round(i * strong) for i in range(256)])
+        mask = look.glow(d).point(_scale_lut(strong))
         self.page.paste(look.SHADES[shade][1], (x - d // 2, y - d // 2), mask)
 
     def _rest(self) -> int:
@@ -358,12 +369,17 @@ class Painter:
         x0, y0 = round(x) + dx, round(middle + 0.355 * self.type.px(TEXT)) + dy
         band = look.glow(self.p(56))
         color = self.theme.accent_ink
+        zero = Image.new("L", mask.size)
+        light = Image.new("L", mask.size)
+        clear = (0, 0, mask.width, mask.height)
+        band_y = (mask.height - band.height) // 2
+        span = mask.width + band.width
 
         def draw(on: Image.Image, at: float) -> None:
             u = (at - self.m.since) % 1.4 / 1.4
-            light = Image.new("L", mask.size)
-            light.paste(band, (round((mask.width + band.width) * u - band.width), (mask.height - band.height) // 2))
-            on.paste(color, (0, 0), Image.composite(light, Image.new("L", mask.size), mask))
+            light.paste(0, clear)
+            light.paste(band, (round(span * u - band.width), band_y))
+            on.paste(color, (0, 0), Image.composite(light, zero, mask))
 
         self._part((x0, y0, x0 + mask.width, y0 + mask.height), draw, 1 / 30)
 
@@ -402,6 +418,14 @@ class Painter:
         )
         spin = look.SHADES[shade][1 if t.dark else 2]
         full = p(30)
+        badge_pill = look.pill(d, d, d / 2)
+        sky = mix(t.surface, lit, 0.30 if t.dark else 0.24)
+        wake_color = look.SHADES[shade][0] if t.dark else (255, 255, 255)
+        halo_base = p(BADGE + 3)
+        halo_thick = max(1.2, 1.6 * self.scale)
+        halos = tuple((p(reach), strong) for reach, strong in (((5.2, 0.62), (2.6, 0.34)) if not self.calm else ((4.0, 0.6),)))
+        white_drop = look.drop_shape(p(25)) if face == "listening" else None
+        white_drop_at = ((size - p(25)) // 2,) * 2
 
         def stamp(on: Image.Image, picture: Image.Image, dx: float = 0, dy: float = 0) -> None:
             on.paste(
@@ -410,16 +434,14 @@ class Painter:
 
         def draw(on: Image.Image, at: float) -> None:
             age = at - since
-            on.paste(base, (inset, inset), look.pill(d, d, d / 2))
+            on.paste(base, (inset, inset), badge_pill)
             if face == "listening":
                 level = m.level(at)
-                for reach, strong in ((5.2, 0.62), (2.6, 0.34)) if not self.calm else ((4.0, 0.6),):
-                    r = p(BADGE + 3) + 2 * round(p(reach) * level)
-                    halo = look.ring(min(size, r), max(1.2, 1.6 * self.scale))
-                    on.paste(
-                        t.accent, ((size - halo.width) // 2,) * 2, halo.point([round(i * strong) for i in range(256)])
-                    )
-                on.paste((255, 255, 255), ((size - p(25)) // 2,) * 2, look.drop_shape(p(25)))
+                for reach_px, strong in halos:
+                    r = halo_base + 2 * round(reach_px * level)
+                    halo = _scaled_ring(min(size, r), halo_thick, strong)
+                    on.paste(t.accent, ((size - halo.width) // 2,) * 2, halo)
+                on.paste((255, 255, 255), white_drop_at, white_drop)
                 return
             if face == "thinking" and not self.calm:
                 turn = look.ring(p(BADGE + 6), 2.2 * self.scale, 6 * round(age / 1.1 * 60 % 60), 130, fade=True)
@@ -427,10 +449,9 @@ class Painter:
                 stamp(on, look.drop(full, shade, shine=int(age / 1.1 * 24) % 24))
                 return
             if face == "working":  # it falls, and the wind goes by
-                sky = mix(t.surface, lit, 0.30 if t.dark else 0.24)
-                on.paste(sky, (inset, inset), look.pill(d, d, d / 2))
+                on.paste(sky, (inset, inset), badge_pill)
                 sway = 0.0 if self.calm else math.sin(age * 2 * math.pi / 1.7)
-                on.paste(look.SHADES[shade][0] if t.dark else (255, 255, 255), (inset, inset), look.wake(d, 12 if self.calm else int(age * 40) % 40))
+                on.paste(wake_color, (inset, inset), look.wake(d, 12 if self.calm else int(age * 40) % 40))
                 off = (2.6 + 0.7 * sway) * self.scale
                 return stamp(on, look.drop(p(25), shade, tilt=2 * round(2.5 * sway)), off, off)
             if face == "checking" and not self.calm:
@@ -482,19 +503,30 @@ class Painter:
         count = max(1, (box[2] - box[0]) // (bar + gap))
         tall = p(30)
         low = max(bar, p(3))
+        radius = bar / 2
+        span = tall - low
+        end_color = t.ink3 if t.dark else mix(t.ink3, t.surface, 0.45)
+        bars = [
+            (
+                i * (bar + gap),
+                i * 0.028,
+                1 - 0.55 * (i / count),
+                i * 0.55,
+                mix(t.accent, end_color, max(0.0, (i / count) * 1.25 - 0.25)),
+            )
+            for i in range(count)
+        ]
 
         def draw(on: Image.Image, at: float) -> None:
-            for i in range(count):
-                far = i / count
-                level = m.level(at - i * 0.028) * (1 - 0.55 * far)
-                if not self.calm:  # never quite still: it is listening
-                    level = max(level, 0.05 + 0.045 * math.sin(at * 5.2 - i * 0.55))
-                h = low + 2 * round((tall - low) * min(1.0, level) / 2)
-                on.paste(
-                    mix(t.accent, t.ink3 if t.dark else mix(t.ink3, t.surface, 0.45), max(0.0, far * 1.25 - 0.25)),
-                    (i * (bar + gap), (on.height - h) // 2),
-                    look.pill(bar, h, bar / 2),
-                )
+            height = on.height
+            phase = at * 5.2
+            calm = self.calm
+            for x, delay, weight, offset, color in bars:
+                level = m.level(at - delay) * weight
+                if not calm:  # never quite still: it is listening
+                    level = max(level, 0.05 + 0.045 * math.sin(phase - offset))
+                h = low + 2 * round(span * min(1.0, level) / 2)
+                on.paste(color, (x, (height - h) // 2), look.pill(bar, h, radius))
 
         self._part(box, draw, 1 / 15 if self.calm else FRAME)
 
@@ -844,6 +876,7 @@ class Stage:
         self.picture = Image.new("RGB", (1, 1))  # what is seen now, still without round corners
         self._live = self.picture
         self._due: list[float] = []
+        self._bases: list[Image.Image] = []
         self._from, self._began = (0, 0), -math.inf
         self._fade_in = self._up = False
         self._old: tuple[Image.Image, int] | None = None  # what is folding away
@@ -865,6 +898,7 @@ class Stage:
         self.target = size
         self._live = scene.picture.copy()
         self._due = [-math.inf] * len(scene.parts)
+        self._bases = [scene.picture.crop(part.box) for part in scene.parts]
         self._all = True
 
     def frame(self, now: float) -> tuple[list[Box] | None, float | None]:
@@ -875,7 +909,7 @@ class Stage:
         assert scene is not None
         for i, part in enumerate(scene.parts):
             if now >= self._due[i] - 0.002:
-                tile = scene.picture.crop(part.box)
+                tile = self._bases[i].copy()
                 part.draw(tile, now)
                 self._live.paste(tile, part.box[:2])
                 changed.append(part.box)
@@ -931,9 +965,17 @@ class Stage:
     def cut(self, box: Box | None = None) -> Image.Image:
         """The picture, or a part of it, with its round corners and its edge."""
         assert self.scene is not None
+        (w, h), r, t = self.size, self.painter.p(ROUND), max(1, round(self.painter.scale))
+        if box is not None:
+            x0, y0, x1, y1 = box
+            # Strictly inside the border and outside all four rounded corners:
+            # rim is zero and shape is opaque everywhere in this box.
+            if (x0 >= r and x1 <= w - r and y0 >= t and y1 <= h - t) or (
+                x0 >= t and x1 <= w - t and y0 >= r and y1 <= h - r
+            ):
+                return self.picture.crop(box).convert("RGBA")
         color, strength = self.scene.edge
         if self._masks_for != (self.size, strength):
-            (w, h), r, t = self.size, self.painter.p(ROUND), max(1, round(self.painter.scale))
             shape, hole = look.sheet(w, h, r), Image.new("L", (w, h))
             if w > 2 * t and h > 2 * t:
                 hole.paste(look.sheet(w - 2 * t, h - 2 * t, r - t), (t, t))
