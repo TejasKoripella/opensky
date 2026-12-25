@@ -117,22 +117,4 @@ public enum DrawShots {
         .environment(\.colorScheme, s.dark ? .dark : .light)
         return render(view.frame(width: bounds.width, height: bounds.height), size: size, scale: scale)
     }
-
-    /// Drawings at `time` over `background` (points = background pixels / scale).
-    @MainActor
-    public static func composite(_ items: [DrawItem], over background: CGImage?, size: CGSize, time: Double, scale: CGFloat = 2,
-                                 hover: String? = nil, dark: Bool = false, reduceMotion: Bool = false) -> CGImage? {
-        let bounds = CGRect(origin: .zero, size: size)
-        let view = ZStack(alignment: .topLeading) {
-            if let background {
-                Image(decorative: background, scale: scale).resizable().frame(width: size.width, height: size.height)
-            } else {
-                Rectangle().fill(dark ? Color(white: 0.12) : Color(white: 0.96))
-            }
-            DrawLayerContent(items: items, time: time, bounds: bounds, hover: hover, pointer: CGPoint(x: size.width - 40, y: 40),
-                             reduceMotion: reduceMotion)
-        }
-        .environment(\.colorScheme, dark ? .dark : .light)
-        return render(view, size: size, scale: scale)
-    }
 }

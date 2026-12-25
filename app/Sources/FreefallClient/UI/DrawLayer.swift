@@ -61,7 +61,7 @@ enum DrawMetrics {
         }
     }
 
-    static func cardSize(_ text: String, icon: String?) -> CGSize {
+    static func cardSize(_ text: String) -> CGSize {
         // Padding 14 + 14 and a little slack (SwiftUI wraps a few points
         // earlier than NSString measures); the icon sits in the header.
         let extra: CGFloat = 28 + 8
@@ -83,7 +83,7 @@ enum DrawMetrics {
                 : (item.onElement ? item.place.rect : CGRect(origin: item.place.anchor, size: .zero))
             return OverlayGeometry.placeCard(size: size, near: target, pointer: pointer, in: bounds)
         }
-        let size = cardSize(text, icon: item.spec.icon)
+        let size = cardSize(text)
         let a = item.place.anchor
         return OverlayGeometry.placeCard(size: size, near: CGRect(origin: a, size: .zero).insetBy(dx: -1, dy: -1),
                                          pointer: pointer, in: bounds, margin: 8, topInset: 8)

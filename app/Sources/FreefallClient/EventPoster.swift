@@ -49,8 +49,6 @@ public final class CGEventPoster: EventPoster {
         source?.localEventsSuppressionInterval = 0
     }
 
-    public static var canPost: Bool { CGPreflightPostEventAccess() }
-
     /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
     static let windowUnderPointer = CGEventField(rawValue: 91)!
     static let windowThatCanHandle = CGEventField(rawValue: 92)!

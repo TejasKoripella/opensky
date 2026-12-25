@@ -9,7 +9,6 @@ import Foundation
 /// It is off by default and falls back to the on-device voice without a key.
 /// `stop()` silences either engine at once (talk shortcut, Esc).
 public protocol SpeechEngine: AnyObject {
-    var name: String { get }
     /// Queue one line; lines play in order.
     func speak(_ text: String)
     /// Stop now and drop everything queued.
@@ -59,7 +58,6 @@ public enum Speech {
 // MARK: - On-device
 
 public final class SystemSpeech: SpeechEngine {
-    public let name = "system"
     let synth = AVSpeechSynthesizer()
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
@@ -107,7 +105,6 @@ public protocol PCMSink: AnyObject {
 extension VoicePlayer: PCMSink {}
 
 public final class OpenAISpeech: SpeechEngine {
-    public let name = "openai"
     public static let endpoint = URL(string: "https://api.openai.com/v1/audio/speech")!
     public static let model = "gpt-4o-mini-tts"
     /// 100 ms of PCM16 at 24 kHz: the first chunk played, and each after it.

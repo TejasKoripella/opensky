@@ -150,7 +150,7 @@ public protocol MicrophoneStreaming: AnyObject {
 }
 
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
-/// prompt for permission); nothing starts it until the user holds the talk key.
+/// prompt for permission); the talk key or call mode starts it.
 public final class MicStreamer: MicrophoneStreaming {
     let engine = AVAudioEngine()
     var converter: PCMConverter?
@@ -232,8 +232,6 @@ public struct MicrophoneAudioWatch: Equatable, Sendable {
     private var warned = false
 
     public init(timeout: TimeInterval = Self.defaultTimeout) { self.timeout = timeout }
-
-    public var isActive: Bool { startedAt != nil }
 
     public mutating func start(now: TimeInterval) {
         startedAt = now

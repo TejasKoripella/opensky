@@ -54,7 +54,6 @@ public enum Theme {
     }
 
     public enum Typography {
-        public static let display = Font.system(size: 26, weight: .semibold)
         public static let title = Font.system(size: 15, weight: .semibold)
         public static let headline = Font.system(size: 13, weight: .semibold)
         public static let body = Font.system(size: 13)
@@ -67,14 +66,8 @@ public enum Theme {
     }
 
     public enum Radius {
-        public static let bubble: CGFloat = 14, popover: CGFloat = 14, window: CGFloat = 12, card: CGFloat = 10
-        public static let field: CGFloat = 8, button: CGFloat = 7, segment: CGFloat = 7, keycap: CGFloat = 8
-    }
-
-    public enum Space {
-        public static let s4: CGFloat = 4, s6: CGFloat = 6, s8: CGFloat = 8, s12: CGFloat = 12
-        public static let s16: CGFloat = 16, s20: CGFloat = 20, s24: CGFloat = 24, s32: CGFloat = 32
-        public static let popoverPadding: CGFloat = 14
+        public static let bubble: CGFloat = 14, popover: CGFloat = 14, card: CGFloat = 10
+        public static let field: CGFloat = 8, button: CGFloat = 7, segment: CGFloat = 7
     }
 
     public enum Motion {
@@ -83,18 +76,14 @@ public enum Theme {
             reduce ? .easeOut(duration: 0.2) : .spring(response: r, dampingFraction: d)
         }
         public static var snappy: Animation { spring(0.28, 0.82) }
-        public static var buddy: Animation { spring(0.42, 0.72) }
         public static var soft: Animation { spring(0.55, 0.90) }
-        public static var pop: Animation { spring(0.32, 0.60) }
     }
 
     public enum Duration {
-        public static let micro = 0.12, fast = 0.18, base = 0.24, slow = 0.40
+        public static let fast = 0.18, slow = 0.40
     }
 
     public enum Buddy {
-        public static let size: CGFloat = 28
-        public static let tip = CGPoint(x: 3, y: 3)
         public static let tipToCenter = CGSize(width: 13, height: 13)
         /// The middle of the cursor in its box: it turns and scales around this.
         public static let pivot = UnitPoint(x: 11 / 28, y: 11 / 28)

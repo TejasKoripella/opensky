@@ -62,8 +62,7 @@ enum OverlayDemo {
 
         let state = args.options["state"] ?? "all"
         func at(_ t: Double, _ f: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
-        var level = Timer()
-        level = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+        let level = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
             m.setMicLevel(0.35 + 0.3 * sin(CACurrentMediaTime() * 7) * sin(CACurrentMediaTime() * 2.3))
         }
         keep.append(level)

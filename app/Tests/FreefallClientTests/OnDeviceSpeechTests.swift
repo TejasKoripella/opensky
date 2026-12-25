@@ -27,10 +27,6 @@ final class FakeRecognizer: OnDeviceRecognizer {
 }
 
 @MainActor @Suite struct OnDeviceSpeechTests {
-    @Test func theOrderIsConfiguredThenDownloadedThenAppleThenSetUp() {
-        #expect(SpeechFallback.order == [.configured, .downloadedLocal, .appleOnDevice, .setUp])
-    }
-
     @Test func appleIsChosenOnlyWhenTheBrainAskedAndItRunsOnDevice() async {
         let en = Locale(identifier: "en-US")
         #expect(await SpeechFallback.choose(brainAsked: true, recognizer: FakeRecognizer(), locale: en, hasAudio: true)

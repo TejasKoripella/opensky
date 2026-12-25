@@ -800,10 +800,6 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                               cropped: area != fullDisplay, windows: windows, captured: captured))
     }
 
-    static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {
-        jpeg(CIImage(cvPixelBuffer: pb), quality: quality, context: context)
-    }
-
     static func jpeg(_ img: CIImage, quality: Double, context: CIContext) -> Data? {
         guard let cg = context.createCGImage(img, from: img.extent) else { return nil }
         return jpeg(cg, quality: quality)

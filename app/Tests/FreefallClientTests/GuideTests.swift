@@ -6,7 +6,6 @@ import Testing
 
 /// Records what it was asked to say; never makes a sound.
 final class FakeSpeech: SpeechEngine {
-    let name = "fake"
     var spoken: [String] = []
     var stops = 0
     func speak(_ text: String) { spoken.append(text) }

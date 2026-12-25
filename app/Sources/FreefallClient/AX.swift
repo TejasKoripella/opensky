@@ -9,7 +9,6 @@ public struct AXNode: CustomStringConvertible {
     public init(_ element: AXUIElement) { self.element = element }
 
     public static func application(pid: pid_t) -> AXNode { AXNode(AXUIElementCreateApplication(pid)) }
-    public static var systemWide: AXNode { AXNode(AXUIElementCreateSystemWide()) }
 
     public func attr(_ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -172,7 +171,6 @@ public struct AXNode: CustomStringConvertible {
     ]
 
     public var isText: Bool { Self.textRoles.contains(role) }
-    public var isPressable: Bool { Self.pressRoles.contains(role) || actions.contains(kAXPressAction) && role != "AXWindow" }
 
     /// A password field (NSSecureTextField reports role AXTextField with
     /// subrole AXSecureTextField). Its value is never read back or reported.
@@ -261,12 +259,6 @@ struct AXBatch {
 
 public enum AXPermission {
     public static var trusted: Bool { AXIsProcessTrusted() }
-
-    /// Shows the system prompt only when `prompt` is true.
-    public static func check(prompt: Bool) -> Bool {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        return AXIsProcessTrustedWithOptions([key: prompt] as CFDictionary)
-    }
 }
 
 /// Finding running apps by name or bundle id.

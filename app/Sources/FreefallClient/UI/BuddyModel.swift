@@ -38,17 +38,15 @@ public final class BuddyModel: ObservableObject {
             let per = min(0.022, 0.9 / Double(max(1, text.count)))
             return min(text.count, max(0, Int((time - start) / per)))
         }
+        private var fadeStart: Double {
+            start + min(0.9, 0.022 * Double(text.count)) + 3 + 0.04 * Double(text.split(separator: " ").count)
+        }
         public func expired(at time: Double) -> Bool {
             guard style == .say else { return false }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            return time > start + typed + 3 + 0.04 * words + Theme.Duration.slow
+            return time > fadeStart + Theme.Duration.slow
         }
         public func opacity(at time: Double) -> Double {
             guard style == .say else { return 1 }
-            let typed = min(0.9, 0.022 * Double(text.count))
-            let words = Double(text.split(separator: " ").count)
-            let fadeStart = start + typed + 3 + 0.04 * words
             return time < fadeStart ? 1 : max(0, 1 - (time - fadeStart) / Theme.Duration.slow)
         }
     }
@@ -68,7 +66,7 @@ public final class BuddyModel: ObservableObject {
 
     /// A drawing on the overlay. Shapes: circle, rect (inspect), highlight,
     /// arrow (from `rect.origin` to `end`), label (a bubble next to `rect`),
-    /// text. Fades out over its last `fade` seconds.
+    /// text. Fades out over its last 0.8 seconds.
     public struct Ink: Identifiable, Equatable {
         public var id = UUID()
         public var shape: String
@@ -81,11 +79,9 @@ public final class BuddyModel: ObservableObject {
         /// Draw only inside these rects (the target app's windows, global
         /// points); nil draws anywhere.
         public var clip: [CGRect]?
-        public var fade: Double = 0.8
 
         public func opacity(at t: Double) -> Double {
-            guard fade > 0 else { return t < until ? 1 : 0 }
-            return max(0, min(1, (until - t) / fade))
+            return max(0, min(1, (until - t) / 0.8))
         }
     }
 
@@ -101,9 +97,7 @@ public final class BuddyModel: ObservableObject {
     @Published public var ink: [Ink] = []
     @Published public var visible = true
     @Published public private(set) var burstStart: Double?
-    @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
-        didSet {}
-    }
+    @Published public private(set) var ripple: (point: CGPoint, time: Double)?
 
     /// Off in the app: the companion is a second cursor of its own. It moves
     /// only to act, stays where it last acted, and fades out when idle.
@@ -378,13 +372,6 @@ public final class BuddyModel: ObservableObject {
     }
 
     var tracePath: (points: [CGPoint], start: Double, duration: Double)?
-
-    /// Async variant for the executor: returns once the Drop has landed.
-    public func flyAndLand(to target: CGPoint) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            DispatchQueue.main.async { self.fly(to: target) { c.resume() } }
-        }
-    }
 
     public func clickRipple(at p: CGPoint) { wake(); ripple = (p, Self.now) }
 

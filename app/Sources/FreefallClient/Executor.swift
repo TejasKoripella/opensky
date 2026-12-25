@@ -7,8 +7,8 @@ import FreefallCore
 public struct ExecOutcome: Sendable {
     public var ok: Bool
     public var error: String?
-    /// How it was done: "ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events",
-    /// "hid-events", "dry-run", "virtual", "noop".
+    /// How it was done: "ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "ax-read", "ax-select-all",
+    /// "pid-events", "hid-events", "dry-run", "noop", "overlay", "workspace", "clipboard", "none".
     public var via: String
     /// Session-clock time when the OS event (or AX call) was issued.
     public var postedAt: Double?
@@ -205,7 +205,6 @@ public final class Executor {
         if sessionChords.contains(set) { return sessionChordRefused }
         return appOnly && appOnlyChords.contains(set) ? appOnlyChordRefused : nil
     }
-    static func isSessionChord(_ keys: [String]) -> Bool { sessionChords.contains(chordKeys(keys)) }
     /// Keys go only to the shared app: Private Drive and Background.
     var keysStayInApp: Bool { mode == .background || (mode == .drive && targetApp != nil && restrictClicksToTarget) }
     /// cmd or control is down, so typed text would run shortcuts.

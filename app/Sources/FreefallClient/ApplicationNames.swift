@@ -34,8 +34,6 @@ enum ApplicationNames {
         return nil
     }
 
-    static func matches(_ query: String, url: URL) -> Bool { match(query, url: url) != nil }
-
     /// Fallback when the ordinary filename and running-app lookups miss.
     /// A localized name never wins over another app's identity: when any
     /// bundle matches by filename, bundle identifier or Info.plist name, only
