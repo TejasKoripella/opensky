@@ -24,6 +24,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from ..app_notes import _while_shared
 from ..config import ConfigError
 from ..redact import redact
 from .dispatch import DryRunOnly, MissingKey
@@ -245,7 +246,7 @@ class _WindowsControl:
         return self
 
     async def __aexit__(self, *exc):
-        self.path.unlink(missing_ok=True)
+        _while_shared(lambda: self.path.unlink(missing_ok=True))
         self.server.close()
         await self.server.wait_closed()
         return False
@@ -261,7 +262,7 @@ async def _start_windows_control(hub, path):
         tmp = Path(name)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps({"port": server.sockets[0].getsockname()[1], "token": token}))
-        os.replace(tmp, path)
+        _while_shared(lambda: os.replace(tmp, path))
     except BaseException:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
