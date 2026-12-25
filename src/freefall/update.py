@@ -58,7 +58,7 @@ GITHUB_HOSTS = frozenset(
 PLATFORMS = ("macos-arm64", "windows-x64", "linux-x86_64")
 KEYS_FILE = Path(__file__).with_name("update_keys.json")
 
-# End to end tests only (app/scripts/e2e_update.sh): a fake GitHub on this
+# End to end tests only: a fake GitHub on this
 # machine. Honoured only for a loopback address, and only then is a test key
 # file read; the real feed always uses the keys shipped in this build.
 TEST_FEED_ENV = "FREEFALL_UPDATE_TEST_FEED"

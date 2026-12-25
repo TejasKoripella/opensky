@@ -84,8 +84,8 @@ def _read_msiinfo(msi: Path) -> dict[str, Table]:
     return tables
 
 
-def _read_msidll(msi: Path, dll=None) -> dict[str, Table]:
-    """Read TABLES through msi.dll; a test passes a stand-in for the DLL."""
+def _read_msidll(msi: Path) -> dict[str, Table]:
+    """Read TABLES through msi.dll."""
     import ctypes
     from ctypes import wintypes
 
@@ -137,11 +137,10 @@ def _read_msidll(msi: Path, dll=None) -> dict[str, Table]:
         finally:
             dll.MsiCloseHandle(view)
 
-    if dll is None:  # pragma: no cover - Windows only
-        dll = ctypes.WinDLL("msi.dll")
-        dll.MsiOpenDatabaseW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(handle)]
-        dll.MsiDatabaseOpenViewW.argtypes = [handle, wintypes.LPCWSTR, ctypes.POINTER(handle)]
-        dll.MsiRecordGetStringW.argtypes = [handle, wintypes.UINT, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    dll = ctypes.WinDLL("msi.dll")  # pragma: no cover - Windows only
+    dll.MsiOpenDatabaseW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(handle)]
+    dll.MsiDatabaseOpenViewW.argtypes = [handle, wintypes.LPCWSTR, ctypes.POINTER(handle)]
+    dll.MsiRecordGetStringW.argtypes = [handle, wintypes.UINT, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     db = handle()
     ok(dll.MsiOpenDatabaseW(str(msi), None, ctypes.byref(db)), f"MsiOpenDatabaseW {msi}")  # read only
     try:

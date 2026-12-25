@@ -4,7 +4,7 @@ Compares the path the fake planner uses today (an AX lookup, `freefall-client lo
 exact by construction) with the Dexter pointer lane (`point "..."` through a
 running brain, its safety gate and the connected freefall-client client). Needs a brain
 started with FREEFALL_POINTER=dexter and an `freefall-client connect --target-app
-FixtureApp` session (see app/scripts/bench_pointer.sh).
+FixtureApp` session.
 
     python app/scripts/bench_pointer.py snapshot OUT.jpg     # guard + save one frame, no model call
     python app/scripts/bench_pointer.py ax N                  # AX lookup latency, N runs per target

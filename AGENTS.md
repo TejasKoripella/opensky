@@ -1,6 +1,6 @@
 # Working on OpenSky as a coding agent
 
-Everything runs on one laptop: there is no CI. Several agents often work here at once, so what one wastes, the others wait for.
+Tests also run in .github/workflows/ci.yml on push and pull request to main. Several agents often work here at once, so what one wastes, the others wait for.
 
 ## Tests
 

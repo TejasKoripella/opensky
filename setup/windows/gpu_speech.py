@@ -23,7 +23,7 @@ def marker() -> str:
     return f"{importlib.metadata.version('onnxruntime')}\n{pins}\n"
 
 
-def add_parts(run=subprocess.run) -> str | None:
+def add_parts() -> str | None:
     """Why the parts were not added, or None."""
     target = gpu.folder()
     if (target / gpu.READY).is_file() and (target / gpu.READY).read_text("utf-8") == marker():
@@ -34,10 +34,10 @@ def add_parts(run=subprocess.run) -> str | None:
     shutil.rmtree(fresh, ignore_errors=True)
     try:
         pip = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps", "--require-hashes"]
-        if run([*pip, "--only-binary", ":all:", "--target", str(fresh), "-r", str(LIST)]).returncode:
+        if subprocess.run([*pip, "--only-binary", ":all:", "--target", str(fresh), "-r", str(LIST)]).returncode:
             return "its parts could not be installed; pip's message is above"
         code = "import sys, pathlib; from freefall.audio import gpu; gpu.check(pathlib.Path(sys.argv[1]))"
-        tried = run([sys.executable, "-c", code, str(fresh)], capture_output=True, text=True, timeout=300)
+        tried = subprocess.run([sys.executable, "-c", code, str(fresh)], capture_output=True, text=True, timeout=300)
         if tried.returncode:
             return (tried.stderr.strip().splitlines() or ["the card did not answer"])[-1]
         (fresh / gpu.READY).write_text(marker(), "utf-8")

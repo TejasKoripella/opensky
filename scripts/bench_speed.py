@@ -411,7 +411,6 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
     said: list[str] = []
     acted: list[str] = []
     final: dict = {}
-    done = asyncio.Event()
 
     def mark(key: str) -> None:
         marks.setdefault(key, time.monotonic())
@@ -562,7 +561,6 @@ async def one_run(port: int, sc: Scenario, pcm: bytes, speech_end_s: float, args
                         if data.get("title") == sc.transcript:
                             final.update(data)
                             mark("done")
-                            done.set()
                             break
                     elif kind == "error" and data.get("code") in ("audio", "audio_busy", "audio_empty"):
                         final.update(state="error", note=data.get("message"))

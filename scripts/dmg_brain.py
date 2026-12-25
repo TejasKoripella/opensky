@@ -526,11 +526,6 @@ def home_needles(home: str | None = None) -> list[bytes]:
     return _path_needles(home if home is not None else os.environ.get("HOME", ""))
 
 
-def leak_needles(root: Path = ROOT, home: str | None = None) -> list[bytes]:
-    """The build root and the home folder, both as given and resolved."""
-    return root_needles(root) + [n for n in home_needles(home) if n not in root_needles(root)]
-
-
 # The brain's own import package inside the bundled runtime's site-packages.
 PACKAGE = "freefall"
 
