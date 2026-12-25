@@ -1439,6 +1439,16 @@ STT_LANGUAGE_HELP = (
 )
 
 
+def _at_least_one(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number, 1 or more, not {text!r}")
+    return value
+
+
 class _ExactArgs(argparse.ArgumentParser):
     """No flag abbreviations: `--yes` is not `--yes-live` and `--no-c` is not
     `--no-confirm` (public #63: a shortened flag could turn a run's checks off
@@ -1526,7 +1536,7 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
     common(b)
     b.add_argument("target", nargs="?", default="capture", choices=["capture", "live"])
-    b.add_argument("-n", type=int, default=10)
+    b.add_argument("-n", type=_at_least_one, default=10)
     b.add_argument("--provider", help="also ping this provider")
     b.add_argument("--provider-n", type=int, default=3)
     lb = b.add_argument_group("bench live (FixtureApp, background mode, scripted WAV request)")
