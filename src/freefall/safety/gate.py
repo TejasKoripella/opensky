@@ -1894,9 +1894,12 @@ _PAYMENT_NAMES = (
 )
 SIGNATURE = re.compile(_SIGNATURE_NAMES, re.I)
 # A money amount: "$4.99", "4,99 €", "USD 20", "€9.99/month".
+# The digit runs are possessive (*+): what may follow one (a currency, "/",
+# "per", "transfer") never starts with a character of the run, so giving part
+# of it back finds nothing more, only makes a long column of numbers slow.
 _AMOUNT = (
-    r"(?:(?:us|ca|au|nz|hk|s)?[$€£¥₹₽₩₺]|\b(?:usd|eur|gbp|jpy|inr|rub|chf|cad|aud)\b)\s*\d[\d.,\s]*"
-    r"|\d[\d.,\s]*\s*(?:[$€£¥₹₽₩₺]|\b(?:usd|eur|gbp|jpy|inr|rub|chf|cad|aud|dollars?|euros?)\b)"
+    r"(?:(?:us|ca|au|nz|hk|s)?[$€£¥₹₽₩₺]|\b(?:usd|eur|gbp|jpy|inr|rub|chf|cad|aud)\b)\s*\d[\d.,\s]*+"
+    r"|\d[\d.,\s]*+(?:[$€£¥₹₽₩₺]|\b(?:usd|eur|gbp|jpy|inr|rub|chf|cad|aud|dollars?|euros?)\b)"
 )
 # A button that is only a price ("$4.99", "4,99 € / month"), and a transfer
 # with an amount ("Transfer $50").

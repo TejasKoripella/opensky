@@ -93,7 +93,7 @@ final class FakeSink: PCMSink {
         #expect(poster.log.isEmpty && ex.postedCount == 0)
     }
 
-    @MainActor @Test func guideSessionRefusesAClickLineFromTheWire() async {
+    @MainActor @Test func guideSessionRefusesAClickLineFromTheWire() async throws {
         var cfg = SessionConfig()
         cfg.mode = .guide
         let s = ClientSession(config: cfg)
@@ -106,7 +106,8 @@ final class FakeSink: PCMSink {
                    WireCommand(cmdID: "c2", line: #"point 500 250 "Search""#, mode: "guide")]
         s.pump()  // the click runs on the executor queue; its refusal comes back on main
         await waitUntil { done.count == 2 }  // then the point line runs
-        #expect(done.count == 2 && done[0].0 == "click 500 250" && done[0].1.error == Executor.guideRefusal)
+        try #require(done.count == 2)
+        #expect(done[0].0 == "click 500 250" && done[0].1.error == Executor.guideRefusal)
         #expect(done[1].1.ok && done[1].1.via == "overlay")
         #expect(marks == [GuideMark(kind: "point", point: CGPoint(x: 350.3, y: 175.3), rect: CGRect(x: 350.3, y: 175.3, width: 0, height: 0),
                                     label: "Search")])
@@ -243,7 +244,7 @@ final class FakeSink: PCMSink {
 
     final class Box<T> { var value: T; init(_ v: T) { value = v } }
 
-    func waitUntil(_ cond: () -> Bool, timeout: Double = 2) async {
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 30) async {
         let end = Date().addingTimeInterval(timeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }

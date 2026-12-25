@@ -209,10 +209,11 @@ _MARKED_SAFE = re.compile(r"\bpagó\b")
 
 def readings(text: str) -> list[str]:
     """`text` the four ways `risky` reads it: normalized, without combining
-    marks, and both with Cyrillic and Greek lookalike letters taken as Latin."""
+    marks, and both with Cyrillic and Greek lookalike letters taken as Latin.
+    Equal readings come once: plain ASCII text has only one."""
     n = normalize(text)
     s = strip_marks(n)
-    return [n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES)]
+    return list(dict.fromkeys((n, s, n.translate(_LOOKALIKES), s.translate(_LOOKALIKES))))
 
 
 def _match(text: str, hinglish: bool = True) -> bool:
@@ -237,10 +238,9 @@ def risky(text: str, hinglish: bool = True) -> bool:
 
     `hinglish=False`: without the Latin-script Hindi verbs (RISKY_HINGLISH)."""
     n = normalize(text).replace("_", " ")
-    for t in (n, strip_marks(_MARKED_SAFE.sub(" ", n))):
-        if _match(t, hinglish) or _match(t.translate(_LOOKALIKES), hinglish):
-            return True
-    return False
+    s = strip_marks(_MARKED_SAFE.sub(" ", n))
+    copies = dict.fromkeys((n, n.translate(_LOOKALIKES), s, s.translate(_LOOKALIKES)))
+    return any(_match(t, hinglish) for t in copies)
 
 
 # Hindi in Latin script says "don't" with mat or nahi next to the verb: "mat

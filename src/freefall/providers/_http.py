@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
+import time
 from typing import Any, AsyncIterator
 
 import httpx
@@ -30,13 +32,41 @@ def timeout_for(url: str) -> httpx.Timeout:
     return LOCAL_TIMEOUT if host and _is_loopback(host) else DEFAULT_TIMEOUT
 
 
+# How long an unused connection is kept for the next call (httpx: 5 s): long
+# enough for the steps of a task, and not longer, as one that died without a
+# sign costs the next call its whole read timeout.
+KEEPALIVE_S = 20.0
+LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S)
+# How long to wait for the end of a reply's body after its last event.
+DRAIN_S = 0.25
+SLEPT_S = 5.0
+
 USER_AGENT = "freefall/0.1"
 
 # base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
 # the loop that first used it (its pool holds loop-owned sockets and locks),
 # so a client from a finished loop must never be handed to the next one: the
-# CLI runs several asyncio.run() blocks in one process.
-_clients: dict[str, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient]] = {}
+# CLI runs several asyncio.run() blocks in one process. The last field is
+# _network() at the client's last use.
+_clients: dict[str, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient, tuple[str, float]]] = {}
+
+
+def _network() -> tuple[str, float]:
+    """This computer's outgoing address, and how far the clock is ahead of
+    time.monotonic(), which stands still while a Mac sleeps."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # picks a route; UDP connect sends nothing
+            address = s.getsockname()[0]
+    except OSError:
+        address = ""
+    return address, time.time() - time.monotonic()
+
+
+def _moved(old: tuple[str, float], new: tuple[str, float]) -> bool:
+    """Another network, or the computer slept: idle connections may be dead
+    without a sign of it, and a call on one would wait out its read timeout."""
+    return old[0] != new[0] or abs(new[1] - old[1]) > SLEPT_S
 
 
 def _origin(url: str) -> str:
@@ -49,16 +79,20 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
     loop = asyncio.get_running_loop()
     entry = _clients.get(base_url)
-    if entry is None or entry[0] is not loop or entry[1].is_closed:
+    network = _network()
+    # After a move the old client is dropped, not closed: a reply may still be
+    # streaming on it.
+    if entry is None or entry[0] is not loop or entry[1].is_closed or _moved(entry[2], network):
         # Match doctor: a local model should not require NO_PROXY to be reachable.
         c = httpx.AsyncClient(
             timeout=timeout_for(base_url),
             headers={"user-agent": USER_AGENT},
+            limits=LIMITS,
             trust_env=not _is_loopback(httpx.URL(base_url).host),
         )
-        _clients[base_url] = (loop, c)
     else:
         c = entry[1]
+    _clients[base_url] = (loop, c, network)
     return c
 
 
@@ -66,7 +100,7 @@ async def aclose_all() -> None:
     """Close this loop's pooled clients. Clients from another loop cannot be
     closed safely from here; they are dropped and reclaimed by the GC."""
     loop = asyncio.get_running_loop()
-    for key in [k for k, (owner, _) in _clients.items() if owner is loop]:
+    for key in [k for k, (owner, *_) in _clients.items() if owner is loop]:
         await _clients.pop(key)[1].aclose()
 
 
@@ -94,10 +128,24 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
     return redact_provider_text(text)[:limit]
 
 
+async def drain(rest: AsyncIterator[Any]) -> None:
+    """Read past the last event to the end of the body: only then does the
+    connection go back to the pool, otherwise httpx closes it. A server that
+    keeps the body open is not waited for, and an error here is not the
+    reply's: it is complete."""
+    try:
+        async with asyncio.timeout(DRAIN_S):
+            async for _ in rest:
+                pass
+    except (TimeoutError, httpx.HTTPError):
+        pass
+
+
 async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     """Mark event boundaries with None, including a missing final blank line."""
     saw_data = False
-    async for line in resp.aiter_lines():
+    lines = resp.aiter_lines()
+    async for line in lines:
         if not line:
             yield None
         elif line.startswith("data:"):
@@ -106,7 +154,9 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
                 continue
             saw_data = True
             if data == "[DONE]":
-                break
+                yield None  # hand over the last event before the drain
+                await drain(lines)
+                return
             yield data
     if not saw_data:
         kind = resp.headers.get("content-type", "").split(";")[0] or "no content type"
@@ -133,8 +183,10 @@ async def sse_json(
     timing: StreamTiming | None = None,
     base_url: str = "",
     model_spec: str = "",
+    last: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
     """POST `payload` and yield each SSE `data:` JSON object as it arrives.
+    An event of type `last` ends the reply.
     `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
     c = client(base_url or _origin(url))
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
@@ -151,7 +203,8 @@ async def sse_json(
                 retry_after=parse_retry_after(resp.headers.get("retry-after")),
             )
         pending: list[str] = []
-        async for data in _sse_data(resp):
+        events = _sse_data(resp)
+        async for data in events:
             if data is None:
                 if not pending:
                     continue
@@ -172,6 +225,9 @@ async def sse_json(
                 continue
             if isinstance(event, dict):
                 yield event
+                if last and event.get("type") == last:
+                    await drain(events)
+                    return
 
 
 async def post_json(

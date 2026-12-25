@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import io
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 THUMB = (96, 60)
+_ANY_LUT = [0] + [255] * 255
 _BEYOND_LUT = [0] * 12 + [255] * 244
 _INSIDE_LUT = [0] * 40 + [255] * 216
 
@@ -67,6 +68,43 @@ def _gray_crop(jpeg: bytes, box: tuple[int, int, int, int]) -> Image.Image:
         im.draft("L", im.size)
         gray = im if im.mode == "L" else im.convert("L")
         return gray.crop(box)
+
+
+def _motion(small: list[Image.Image]) -> Image.Image:
+    """Every spot that differs at all between one picture and the next: 255."""
+    seen = Image.new("L", small[0].size)
+    for a, b in zip(small, small[1:]):
+        seen = ImageChops.lighter(seen, ImageChops.difference(a, b))
+    return seen.point(_ANY_LUT)
+
+
+def moving_box(shots: list[bytes]) -> tuple[int, int, int, int] | None:
+    """The place (x, y, w, h) where screenshots in a row keep changing, as a
+    video does. None with fewer than three, which show one change at most,
+    when it takes up over half of the screen, and when most of the place
+    stands still: two small things far apart are no video."""
+    small = [_small(s) for s in shots]
+    if len(small) < 3 or len({s.size for s in small}) > 1:
+        return None
+    seen = _motion(small)
+    if (box := seen.getbbox()) is None:
+        return None
+    x, y, w, h = box[0], box[1], box[2] - box[0], box[3] - box[1]
+    if w * h * 2 > seen.width * seen.height or seen.histogram()[255] * 3 < w * h:
+        return None
+    return x * 8, y * 8, w * 8, h * 8
+
+
+def drawn_over(before: bytes, shots: list[bytes], least: float = 0.002) -> bool:
+    """Whether more than `least` of the screen looks different from `before`
+    and stands still in `shots`: something new, and not a video going on."""
+    first, small = _small(before), [_small(s) for s in shots]
+    if len({s.size for s in (first, *small)}) > 1:
+        return True
+    diff = ImageChops.difference(first, small[-1]).point(_BEYOND_LUT)
+    # A spot next to motion counts as moving: parts of a slow picture hold still for a moment.
+    still = ImageChops.subtract(diff, _motion(small).filter(ImageFilter.MaxFilter(3)))
+    return still.histogram()[255] >= least * still.width * still.height
 
 
 def changed_beyond(before: bytes, now: bytes, box: tuple[int, int, int, int] | None = None, least: float = 0.002) -> bool:
