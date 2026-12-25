@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.metadata
+import locale
 import os
 import shutil
 import subprocess
@@ -385,6 +386,10 @@ def language(supported: tuple[str, ...]) -> str:
             wanted += list(NSLocale.preferredLanguages())
         except ImportError:
             pass
+    elif sys.platform == "win32":
+        import ctypes
+
+        wanted.append(locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""))
     wanted.append(os.environ.get("LANG", ""))
     for tag in wanted:
         code = tag.replace("_", "-").split("-")[0].lower()
