@@ -25,6 +25,7 @@ from ..config import ws_proxy
 from ..providers.base import ProviderError
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage
+from .link import LiveConnection
 
 
 # After the user stops talking the server starts the reply itself. If none has
@@ -139,6 +140,7 @@ class OpenAIRealtimeBackend:
             additional_headers={"Authorization": f"Bearer {self._key}"},
             max_size=16 << 20,
             proxy=ws_proxy(url),
+            create_connection=LiveConnection,
         )
         self._ws = await self._cm.__aenter__()
         self._reset_replies()

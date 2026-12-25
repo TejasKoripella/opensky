@@ -14,9 +14,14 @@ public enum ElementReader {
     public static func snapshot(_ n: AXNode) -> ElementSnapshot? {
         let role = n.role
         guard !role.isEmpty, let f = n.frame else { return nil }  // gone, or not on screen
-        let name = [n.title, n.label, n.string("AXPlaceholderValue") ?? "", n.identifier].joined(separator: "\u{1F}")
-        return ElementSnapshot(role: role, name: name, frame: [Double(f.minX), Double(f.minY), Double(f.width), Double(f.height)],
-                               enabled: n.enabled, pid: n.pid)
+        return snapshot(role: role, title: n.title, label: n.label, placeholder: n.string("AXPlaceholderValue") ?? "", id: n.identifier,
+                        frame: f, enabled: n.enabled, pid: n.pid)
+    }
+
+    static func snapshot(role: String, title: String, label: String, placeholder: String, id: String, frame f: CGRect,
+                         enabled: Bool?, pid: pid_t) -> ElementSnapshot {
+        ElementSnapshot(role: role, name: [title, label, placeholder, id].joined(separator: "\u{1F}"),
+                        frame: [Double(f.minX), Double(f.minY), Double(f.width), Double(f.height)], enabled: enabled ?? true, pid: pid)
     }
 
     /// The numbered table for one frame: actionable and enabled first, at most `limit`.
@@ -24,8 +29,8 @@ public enum ElementReader {
         -> (entries: [ElementEntry<AXNode>], truncated: Bool)
     {
         let (_, found) = AXSearch.collect(of: app, mapping: mapping, limit: limit * 3, maxNodes: 4000)
-        let entries: [ElementEntry<AXNode>] = found.compactMap { node, info in
-            guard let snap = snapshot(node) else { return nil }
+        let entries: [ElementEntry<AXNode>] = found.compactMap { node, info, read in
+            guard let snap = read ?? snapshot(node) else { return nil }
             return ElementEntry(info: info, actionable: actionable.contains(info.role), snapshot: snap, ref: node)
         }
         let (numbered, cut) = ElementOrdering.numbered(entries, limit: limit)
