@@ -47,8 +47,6 @@ public enum Keys {
         "rightshift": 0x0002_0000, "rightcontrol": 0x0004_0000, "rightoption": 0x0008_0000, "rightcmd": 0x0010_0000,
     ]
 
-    public static var modifiers: Set<String> { Set(modifierFlags.keys) }
-
     public static func isModifier(_ key: String) -> Bool { modifierFlags[key] != nil }
 
     public static let escapeKeyCode: UInt16 = 53

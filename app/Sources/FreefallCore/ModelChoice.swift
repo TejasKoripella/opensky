@@ -53,9 +53,6 @@ public enum ModelChoice {
                      note: why + (p.scripted ? "" : " Paste it in Settings > Models, or pick another model."))
     }
 
-    /// Saving a key while the Demo model is selected selects that key's
-    /// provider: Demo never silently stays on after the user set up a real
-    /// model. Any other selection is the user's own choice and is kept.
     // MARK: - The benchmark's best for the first provider that works
 
     /// The one default: the OpenRouter provider on its benchmark best overall
@@ -126,6 +123,9 @@ public enum ModelChoice {
         return !picks.measuredSafeOrder(vendors: keyedProviders.map(\.vendor)).contains(vendor)
     }
 
+    /// Saving a key while the Demo model is selected selects that key's
+    /// provider: Demo never silently stays on after the user set up a real
+    /// model. Any other selection is the user's own choice and is kept.
     public static func providerAfterSavingKey(current name: String, account: String) -> String? {
         guard BrainLaunch.provider(named: name).scripted else { return nil }
         return BrainLaunch.providers.first { $0.keyAccount == account }?.name

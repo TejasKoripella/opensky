@@ -444,7 +444,6 @@ public struct LineParser {
     public private(set) var buffer = ""
     public private(set) var count = 0
     public private(set) var prose: [String] = []
-    var inFence = false
 
     public init(width: Int? = nil, height: Int? = nil) {
         self.width = width
@@ -472,7 +471,6 @@ public struct LineParser {
         var line = rawLine
         let stripped = line.trimmingCharacters(in: .whitespaces)
         if stripped.hasPrefix("```") {
-            inFence.toggle()
             let rest = String(stripped.drop(while: { $0 == "`" })).trimmingCharacters(in: .whitespaces)
             let isTag = rest.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
             if rest.isEmpty || (isTag && !CommandParser.verbs.contains(rest.lowercased())) { return [] }

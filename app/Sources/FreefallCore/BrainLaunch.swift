@@ -473,7 +473,7 @@ public enum BrainLaunch {
             return "The brain needs Python 3.11 or newer. Run: make app"
         }
         let last = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
-        if let last, !last.isEmpty {
+        if let last {
             return "The brain stopped: \(last.prefix(160))"
         }
         return "The brain did not start. See ~/Library/Logs/Freefall/brain.log"

@@ -173,9 +173,8 @@ public enum ModelCatalog {
                               badge: "Recommended"))
             }
             for preset in curatedPresets[provider.name] ?? [] {
-                let isBest = best.map { $0.model.lowercased() == preset.id.lowercased() } ?? false
                 var item = preset
-                if !isBest, item.badge == nil, preset.id.lowercased() == provider.defaultModel.lowercased(), best == nil,
+                if item.badge == nil, preset.id.lowercased() == provider.defaultModel.lowercased(), best == nil,
                    !picks.unsafe(preset.id) {
                     item = Option(id: item.id, name: item.name, detail: item.detail, badge: "Default")
                 }
@@ -273,9 +272,6 @@ public enum ModelCatalog {
             return .needsSetup("Antigravity CLI")
         }
         if p.name == "Local" {
-            if let vision = ModelChoice.visionModel(ollamaModels), !vision.isEmpty {
-                return .ready("\(ollamaModels.count) pulled")
-            }
             return ollamaModels.isEmpty ? .needsSetup("Ollama") : .ready("\(ollamaModels.count) pulled")
         }
         return .ready("Ready")
@@ -290,24 +286,5 @@ public enum ModelCatalog {
             !p.scripted && availability(for: p.name, keySaved: keySaved, chatgpt: chatgpt,
                                         agentAccounts: agentAccounts, ollamaModels: ollamaModels).isReady
         }
-    }
-
-    /// Whether `model` is a custom ID not present in the curated/discovered options (excluding the synthetic "Custom" row).
-    public static func isCustomModel(_ model: String, for providerName: String,
-                                     picks: ModelPicks = .shared, ollamaModels: [String] = []) -> Bool {
-        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        let base = options(for: providerName, picks: picks, ollamaModels: ollamaModels, currentModel: nil)
-        return !base.contains { $0.id.lowercased() == trimmed.lowercased() }
-    }
-
-    /// Display name for a Live mode provider spec.
-    public static func liveDisplayName(spec: String) -> String {
-        if let match = liveOptions.first(where: { $0.spec.lowercased() == spec.lowercased() }) {
-            return match.name
-        }
-        let vendor = spec.split(separator: ":").first.map { $0.lowercased() } ?? ""
-        if ["openai-realtime", "realtime", "openai"].contains(vendor) { return "OpenAI Realtime" }
-        return "Gemini Live"
     }
 }

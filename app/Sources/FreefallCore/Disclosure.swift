@@ -195,13 +195,6 @@ public enum Disclosure {
         remoteServer(baseURL: baseURL, label: "Ollama")
     }
 
-    /// The Ollama base URL the brain the app starts will use: the
-    /// FREEFALL_OLLAMA_BASE_URL variable, else `ollama` under
-    /// `[base_urls]` (or `base_urls.ollama`) in the brain's config file.
-    public static func ollamaBaseURL(env: [String: String], configText: String?) -> String? {
-        baseURL(vendor: "ollama", env: env, configText: configText)
-    }
-
     /// A vendor's base URL as the brain the app starts will read it
     /// (`Config.base_url_unchecked`): FREEFALL_<VENDOR>_BASE_URL, else
     /// `<vendor>` under `[base_urls]` (or `base_urls.<vendor>`) in the config

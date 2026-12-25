@@ -118,9 +118,4 @@ public struct ElementTableStore<Ref> {
     public var latest: String? { order.last }
 
     public func lookup(table: String, n: Int) -> ElementEntry<Ref>? { tables[table]?[n] }
-
-    public mutating func removeAll() {
-        tables.removeAll()
-        order.removeAll()
-    }
 }

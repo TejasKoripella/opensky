@@ -216,7 +216,6 @@ import Testing
         #expect(abs(c.rect.width - 400) < 0.01)
         let pen = try #require(DrawGeometry.place(DrawSpec(shape: .pen, nums: [10, 10, 100, 0, 0, 50]), mapping: m))
         #expect(pen.points.count == 3 && abs(pen.points[1].x - pen.points[0].x - 200) < 0.2 && abs(pen.points[2].y - pen.points[1].y - 100) < 0.2)
-        #expect(OverlayGeometry.pixelAligned(10.3, scale: 2) == 10.5 && OverlayGeometry.pixelAligned(10.3, scale: 1) == 10)
     }
 
     @Test func elementShapesFollowTheElement() throws {

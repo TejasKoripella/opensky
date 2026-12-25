@@ -102,12 +102,6 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     public static let tabCount = OnboardingTab.allCases.count
 
-    /// "Step 2 of 3", or "Practice" after the three steps.
-    public var position: String {
-        guard let tab = step.tab else { return "Practice, optional" }
-        return "Step \(tab.number) of \(Self.tabCount)"
-    }
-
     public var canGoBack: Bool { step != .agent && !finished }
 
     /// Skip is offered on the agent page (it lands on the disclosure) and on
@@ -191,14 +185,14 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
 
     /// Where Skip goes: the next gate, else the practice page. Never past a gate.
-    public func skipTarget(_ f: Facts) -> OnboardingStep? {
+    public func skipTarget() -> OnboardingStep? {
         guard canSkip else { return nil }
         return OnboardingStep.allCases.first { $0 > step && $0.isGate } ?? .practice
     }
 
     @discardableResult
     public mutating func skip(_ f: Facts) -> Bool {
-        guard let target = skipTarget(f), canEnter(target, f) else { return false }
+        guard let target = skipTarget(), canEnter(target, f) else { return false }
         go(target)
         return true
     }

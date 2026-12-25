@@ -21,8 +21,6 @@ private func apply(_ f: inout OnboardingFlow, _ m: Move, _ facts: OnboardingFlow
     #expect(OnboardingStep.allCases.filter(\.isGate) == [.share, .permissions])
     #expect(OnboardingTab.allCases.map(\.name) == ["Agent", "Permissions", "Voice"])
     #expect(OnboardingStep.allCases.map(\.tab) == [.agent, .agent, .permissions, .voice, nil])
-    #expect(OnboardingFlow(step: .share).position == "Step 1 of 3")
-    #expect(OnboardingFlow(step: .voice).position == "Step 3 of 3")
     for s in OnboardingStep.allCases { #expect(OnboardingStep(key: s.key) == s) }
     #expect(OnboardingStep(key: "welcome") == nil)
 }
@@ -64,7 +62,7 @@ private func apply(_ f: inout OnboardingFlow, _ m: Move, _ facts: OnboardingFlow
 
 @Test func skipNeverSkipsConsentOrThePermissionCheck() {
     var agent = OnboardingFlow()
-    #expect(agent.skipTarget(noConsent) == .share)
+    #expect(agent.skipTarget() == .share)
     #expect(apply(&agent, .skip, noConsent) && agent.step == .share)
     #expect(!OnboardingFlow(step: .share).canSkip)
     #expect(!OnboardingFlow(step: .permissions).canSkip)

@@ -18,7 +18,7 @@ public struct CompanionNotice: Equatable, Sendable {
     }
 
     /// `text` on one line within `limit` characters: whole words, then "…".
-    public static func fit(_ text: String, limit: Int = limit) -> String {
+    public static func fit(_ text: String) -> String {
         let one = text.split(whereSeparator: \.isNewline).joined(separator: " ")
             .split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
         guard one.count > limit else { return one }
@@ -126,8 +126,6 @@ public struct CompanionNotice: Equatable, Sendable {
             full: "Freefall could not reach the brain after \(tries) tries" + (why.isEmpty ? "" : " (\(why))")
                 + ". Check Settings > Brain, or ask again to try once more.")
     }
-
-    // MARK: - Live
 
     // MARK: - Hands-free
 

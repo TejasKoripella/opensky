@@ -6,7 +6,6 @@ public final class SessionClock: @unchecked Sendable {
     public init() { start = DispatchTime.now().uptimeNanoseconds }
     public init(startNanos: UInt64) { start = startNanos }
     public func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds &- start) / 1e9 }
-    public func ms(since t: Double) -> Double { (now() - t) * 1000 }
     /// A host-time instant (mach_absolute_time ticks, as ScreenCaptureKit's
     /// displayTime) on this clock; nil before the clock started.
     public func at(hostTicks: UInt64) -> Double? {
