@@ -51,4 +51,4 @@ jobs:
           fi
 
       - name: Swift tests
-        run: app/scripts/test.sh
+        run: app/scripts/test.sh --no-parallel
