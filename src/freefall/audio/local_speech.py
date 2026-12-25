@@ -424,6 +424,35 @@ def cpu_threads(platform: str = sys.platform, logical: int | None = None) -> int
     return min(THREADS, logical)
 
 
+class _ShrinkingSession:
+    """Wraps a CPU ONNX Runtime session so its memory arena releases unused
+    buffers after each run instead of keeping peak scratch memory forever."""
+
+    def __init__(self, session, run_options):
+        self._session = session
+        self._run_options = run_options
+
+    def run(self, output_names, input_feed, run_options=None):
+        return self._session.run(output_names, input_feed, run_options or self._run_options)
+
+    def run_with_iobinding(self, iobinding, run_options=None):
+        return self._session.run_with_iobinding(iobinding, run_options or self._run_options)
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
+
+
+def _shrink_cpu_arenas(asr, ort) -> None:
+    inner = getattr(asr, "asr", None)
+    if inner is None:
+        return
+    run_options = ort.RunOptions()
+    run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+    for attr, value in list(vars(inner).items()):
+        if isinstance(value, ort.InferenceSession):
+            setattr(inner, attr, _ShrinkingSession(value, run_options))
+
+
 class Model:
     def __init__(self, spec: str, device: str = "auto"):
         import numpy as np
@@ -437,6 +466,7 @@ class Model:
 
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = threads()
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         opts.log_severity_level = 3
         self.np, self.ort, self.spec, self.device = np, ort, spec, device
         self.try_gpu = wanted  # whether the card is still to be tried
@@ -446,6 +476,7 @@ class Model:
         self.asr = onnx_asr.load_model(
             m.kind, str(model_dir(spec)), quantization=m.variant, sess_options=opts, providers=["CPUExecutionProvider"]
         )
+        _shrink_cpu_arenas(self.asr, ort)
         self._cpu_encoder = None
 
     def start_gpu(self, lock) -> None:
