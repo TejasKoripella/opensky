@@ -852,6 +852,7 @@ class Brain:
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
+        self._last_turn_verb: str | None = None
         self.draw_budget = draw.DrawBudget()
         # Repeated-step guard: the action lines of this turn and of the last
         # turn that acted, and how many turns in a row repeated them.
@@ -1741,6 +1742,8 @@ class Brain:
                 assessment.cancel()
             return
         self._turn_verbs.add(cmd.verb)
+        if cmd.verb not in {"note", "task"}:
+            self._last_turn_verb = cmd.verb
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
@@ -3418,9 +3421,16 @@ class Brain:
         return [click, Command("type", {"text": text, "filled": m.el}, f"type {quote(text)}", cmd.index)]
 
     def _asked(self) -> bool:
-        """This turn said something and did nothing else: no action, no wait,
-        no pointing or inspecting, no done."""
-        return "say" in self._turn_verbs and self._turn_verbs <= {"say", "note", "task"}
+        """Whether this turn ended by asking the user for something."""
+        if not self.said or "say" not in self._turn_verbs:
+            return False
+        if self._turn_verbs <= {"say", "note", "task"}:
+            return True
+        return (
+            self._last_turn_verb == "say"
+            and not self._refused_turn
+            and not getattr(self, "_late_failed", False)
+        )
 
     def _repeats(self, cmd: Command) -> bool:
         """Record an action line; True when it should not run: the last two
@@ -4068,6 +4078,7 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
+            self._last_turn_verb = None
             self._turn_actions, self._repeat_blocked = [], []
             self._turn_typed = self._turn_submits = False
             self._turn_no = turn
