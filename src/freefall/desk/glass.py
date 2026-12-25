@@ -113,6 +113,8 @@ if win.WIN:
 
 def pixels(picture: Image.Image) -> bytes:
     """As Windows wants them: blue first, colours already weakened by alpha."""
+    if picture.mode == "RGB":
+        return picture.convert("RGBA").tobytes("raw", "BGRA")
     return picture.convert("RGBa").tobytes("raw", "BGRa")
 
 
@@ -164,6 +166,9 @@ class Layer:
         data, row, stride = pixels(picture), picture.width * 4, self.room[0] * 4
         start = (self.bits.value or 0) + y * stride + x * 4
         source = ctypes.cast(ctypes.c_char_p(data), ctypes.c_void_p).value or 0
+        if x == 0 and row == stride:
+            ctypes.memmove(start, source, len(data))
+            return
         for i in range(picture.height):
             ctypes.memmove(start + i * stride, source + i * row, row)
 
