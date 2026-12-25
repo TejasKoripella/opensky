@@ -15,12 +15,12 @@ import sys
 _MAX_DRAIN = 65536
 
 
-def discard_typeahead(stream=None) -> None:
-    """Discard the keys waiting in the terminal input buffer of `stream`
-    (stdin by default). Does nothing when it is not a terminal: piped input
+def discard_typeahead() -> None:
+    """Discard the keys waiting in the terminal input buffer of stdin.
+    Does nothing when it is not a terminal: piped input
     is read as before. Raises when the flush fails, so the caller can refuse
     instead of reading keys that may have been typed before the prompt."""
-    stream = sys.stdin if stream is None else stream
+    stream = sys.stdin
     if stream is None or not stream.isatty():
         return
     if sys.platform == "win32":

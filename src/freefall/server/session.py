@@ -378,9 +378,9 @@ class Session:
         # and cropped). The pointer lane needs "app": it never sees the whole
         # display.
         self.capture_mode = "screen"
-        self.confirmations = getattr(cfg, "confirmations", True)
+        self.confirmations = cfg.confirmations
         # True when this session presented the owner token of the app that
-        # started the brain (Hub.is_owner, public #958). Only the owner may
+        # started the brain (Hub.owner_proof, public #958). Only the owner may
         # loosen the brain's own settings; others can only tighten them.
         self.owner = False
         # (reason, brain time it was reported) while the client holds screen
@@ -398,7 +398,7 @@ class Session:
         # The client's OS from session.create (macos, windows, linux); None
         # until a client names one: the brain's own OS (platforms.py).
         self.platform = None
-        self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
+        self.app_notes = cfg.app_notes  # per-app notes in the prompt
         self.last_error = None
         self.capabilities = set()
         # (t, verb, line) per acknowledged mutating command, newest ACTION_TIMES_KEPT
@@ -438,7 +438,7 @@ class Session:
         self.last_scroll = None  # (brain clock, dx, dy) of the last scroll that ran: "again"
         self.request_pointer = None  # {x, y} global points sent with the current request
         self.telemetry = None  # also set by the bench for planner runs
-        if getattr(cfg, "log_sessions", False):
+        if cfg.log_sessions:
             from ..telemetry import Telemetry
 
             self.telemetry = Telemetry(cfg.runs_dir, self.clock, session_id=self.id)
@@ -1127,7 +1127,7 @@ class Session:
             elements=self.elements if self.target_app and not self.local else None,
             look=self.look if self.can_look() else None,
             plans=PlanMemory.in_data_dir(cfg.data_dir) if cfg.remember_plans and cfg.data_dir else None,
-            app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
+            app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and cfg.data_dir else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
@@ -1501,7 +1501,7 @@ class Session:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
         if timed_out(type(exc).__name__):  # httpx ReadTimeout, ConnectTimeout... (public #1225)
-            message = with_hint(message, slow_local_hint(self.cfg, getattr(self, "platform", None)))
+            message = with_hint(message, slow_local_hint(self.cfg, self.platform))
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")
@@ -1639,7 +1639,7 @@ class Session:
         brain's own config allows it, and every client can withhold it."""
         if asked is not True:
             return False
-        return self.owner or getattr(self.cfg, "drive_allowed", False) is True
+        return self.owner or self.cfg.drive_allowed is True
 
     async def live_start(self, provider=None, speak=False, voice_ok=False):
         """Start Live and wait until it is on, for direct callers (bench).

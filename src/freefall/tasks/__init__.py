@@ -124,11 +124,8 @@ class TaskStore:
         ).fetchone()
         return self._row(r) if r else None
 
-    def list(self, status: str | None = None) -> list[Task]:
-        if status:
-            rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status=? ORDER BY id", (status,))
-        else:
-            rows = self.db.execute("SELECT id, title, status FROM tasks ORDER BY id")
+    def list(self) -> list[Task]:
+        rows = self.db.execute("SELECT id, title, status FROM tasks ORDER BY id")
         return [self._row(r) for r in rows]
 
     def recent(self, limit: int) -> list[Task]:
@@ -175,10 +172,6 @@ class TaskStore:
             "INSERT INTO history (task_id, session, kind, text, created) VALUES (?,?,?,?,?)",
             (task_id, self.session, kind, text, time.time() if now is None else now),
         )
-
-    def log(self, kind: str, text: str, task_id: int | None = None) -> None:
-        with self.db:
-            self._log(kind, text, task_id)
 
     def summary(self) -> str:
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")
