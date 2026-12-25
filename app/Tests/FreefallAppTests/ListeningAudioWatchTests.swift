@@ -10,13 +10,16 @@ private final class FakeMic: MicrophoneStreaming {
     var onChunk: ((Data) -> Void)?
     var onLevel: ((Double) -> Void)?
     var deviceID: UInt32?
+    var boostQuietSpeech = false
     var startError: Error?
+    var initialChunk: Data?
     private(set) var starts = 0
     private(set) var stops = 0
 
     func start() throws {
         starts += 1
         if let startError { throw startError }
+        if let initialChunk { emit(initialChunk) }
     }
 
     func stop() { stops += 1 }
@@ -166,7 +169,100 @@ private func watchState(_ mic: FakeMic) -> AppState {
     #expect(state.overlay.model.labelText == "Microphone unavailable")
 }
 
+// MARK: - Hands-free
+
+@MainActor @Test func handsFreeTakesOnlyItsOwnAudioAndPreservesTheDraft() async throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.handsFree = true
+    state.openEar()
+    #expect(!state.earOpen, "the mic must wait for local speech authorization")
+    state.earAuthorized = true
+    state.companion.boostQuietSpeech = true
+    state.openEar()
+    #expect(state.earOpen && mic.boostQuietSpeech)
+    let lateChunk = mic.onChunk
+    state.closeEar()
+    state.audioClock = { 1 }
+    state.openEar()
+    state.audioClock = { 2 }
+    lateChunk?(Data([0, 0]))
+    try await Task.sleep(for: .milliseconds(10))
+    #expect(state.earHeardAt == 1)
+    mic.emit()
+    try await Task.sleep(for: .milliseconds(10))
+    #expect(state.earHeardAt == 2)
+    #expect(session.connection.sentFrames == 0)
+    state.draft = "unfinished"
+    let before = session.connection.sentEvents
+    state.heard(.run("go to Downloads"))
+    #expect(session.connection.sentEvents == before + 1)
+    #expect(state.draft == "unfinished")
+    state.overlay.model.requestConfirm(id: "c1", summary: "Send the message", countdown: 30)
+    state.heard(.run("open Notes"))
+    #expect(state.overlay.model.confirm != nil)
+    #expect(session.connection.sentEvents == before + 1)
+    state.overlay.model.answerConfirm(false)
+    state.setHandsFree(false)
+    #expect(!state.earOpen && !state.earAuthorized)
+}
+
 // MARK: - Live
+
+private func liveReady(_ session: ClientSession) throws {
+    session.events.liveState(try JSONDecoder().decode(LiveState.self, from: Data(#"{"on":true,"provider":"fake:x"}"#.utf8)))
+}
+
+@MainActor @Test func liveHoldsFirstSyllablesUntilReadyAndAppliesBoostWhileRunning() throws {
+    let mic = FakeMic()
+    mic.initialChunk = Data([12, 0])
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.wire(session)
+    state.setLive(true)
+    #expect(!mic.boostQuietSpeech)
+    state.companion.boostQuietSpeech = true
+    #expect(mic.boostQuietSpeech)
+    mic.emit()
+    #expect(session.connection.sentFrames == 0)
+    try liveReady(session)
+    #expect(session.connection.sentFrames == 2)
+    try liveReady(session)
+    mic.emit()
+    #expect(session.connection.sentFrames == 3)
+    state.setLive(false)
+    mic.emit()
+    #expect(session.connection.sentFrames == 3)
+}
+
+@MainActor @Test func stoppingDuringLiveStartupDropsAudioEvenIfReadyArrivesLate() throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.wire(session)
+    state.setLive(true)
+    mic.emit()
+    session.userStop()
+    #expect(!state.live && mic.stops == 1)
+    try liveReady(session)
+    #expect(session.connection.sentFrames == 0)
+}
+
+@MainActor @Test func slowLiveStartDoesNotReplayATruncatedRequest() throws {
+    let mic = FakeMic()
+    let state = watchState(mic)
+    let session = try #require(state.session)
+    state.wire(session)
+    state.setLive(true)
+    for _ in 0..<77 { mic.emit(Data(repeating: 1, count: 1920)) }
+    try liveReady(session)
+    #expect(session.connection.sentFrames == 0)
+    #expect(state.overlay.model.bubble?.text.contains("repeat") == true)
+    mic.emit()
+    #expect(session.connection.sentFrames == 1)
+    state.setLive(false)
+}
 
 @MainActor @Test func liveWarnsRecoversAndWarnsAgainOnANewStall() {
     let mic = FakeMic()

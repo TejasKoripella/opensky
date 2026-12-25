@@ -249,10 +249,12 @@ struct PopoverView: View {
     /// Hands-free: say the wake word instead of holding keys.
     var handsFreeToggle: some View {
         HStack(spacing: 8) {
-            Circle().fill(state.handsFree ? P.canopy : P.ink3).frame(width: 6, height: 6)
+            Circle().fill(state.earOpen ? P.canopy : P.ink3).frame(width: 6, height: 6)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Hands-free").font(T.label).foregroundStyle(P.ink)
-                Text(state.handsFree ? "Listening on this Mac for \u{201C}\(WakeWord.word)\u{201D}"
+                Text(state.handsFree && !state.earOpen
+                     ? (state.live || state.listening ? "Paused while the microphone is in use" : "Waiting for speech permission")
+                     : state.earOpen ? "Listening on this Mac for \u{201C}\(WakeWord.word)\u{201D}"
                      : "Say \u{201C}\(WakeWord.word)\u{201D}, then what you want")
                     .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
             }

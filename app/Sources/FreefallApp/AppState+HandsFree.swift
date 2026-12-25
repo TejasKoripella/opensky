@@ -14,6 +14,8 @@ extension AppState {
         guard on != handsFree else { return }
         guard on else {
             handsFree = false
+            earAuthorized = false
+            earAuthorization = UUID()
             closeEar()
             if overlay.model.state == .listening { overlay.model.set(state: .idle) }
             return
@@ -26,23 +28,33 @@ extension AppState {
         ear.locale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
         guard earSpeech.supportsOnDevice(ear.locale) else { notify(.handsFreeNoLanguage, state: .error); return }
         handsFree = true
+        earAuthorization = UUID()
+        let authorization = earAuthorization
         let speech = earSpeech
         Task { @MainActor [weak self] in
             let allowed = await speech.authorize()
-            guard let self, self.handsFree else { return }
+            guard let self, self.handsFree, self.earAuthorization == authorization else { return }
             guard allowed else {
                 self.handsFree = false
                 self.notify(.handsFreeNotAllowed, state: .error)
                 return
             }
+            self.earAuthorized = true
             self.openEar()
         }
     }
 
     /// Takes the microphone when nothing else uses it.
     func openEar() {
-        guard handsFree, !earOpen, !listening, !live else { return }
+        guard handsFree, earAuthorized, !earOpen, !listening, !live else { return }
+        let generation = UUID()
+        earGeneration = generation
         ear.reset()
+        ear.allowBareStop = { [weak self] in
+            guard let self else { return false }
+            return self.session?.busy == true || self.label == .thinking || self.label == .working
+                || self.overlay.model.confirm != nil || !self.pendingText.isEmpty
+        }
         ear.onAction = { [weak self] in self?.heard($0) }
         ear.onExpired = { [weak self] in
             guard let m = self?.overlay.model, m.state == .listening else { return }
@@ -50,10 +62,16 @@ extension AppState {
         }
         ear.onBroken = { [weak self] why in self?.endHandsFree(why) }
         mic.deviceID = chosenMicrophone
-        mic.onLevel = nil
+        mic.boostQuietSpeech = companion.boostQuietSpeech
+        mic.onLevel = { [weak self] level in
+            DispatchQueue.main.async {
+                guard let self, self.earOpen, self.earGeneration == generation else { return }
+                self.overlay.model.setMicLevel(level)
+            }
+        }
         mic.onChunk = { [weak self] chunk in
             DispatchQueue.main.async {
-                guard let self, self.earOpen else { return }
+                guard let self, self.earOpen, self.earGeneration == generation else { return }
                 self.earHeardAt = self.audioClock()
                 self.ear.feed(chunk)
             }
@@ -76,6 +94,7 @@ extension AppState {
         guard earOpen else { return }
         earOpen = false
         mic.stop()
+        overlay.model.setMicLevel(0)
         ear.reset()
     }
 
@@ -95,8 +114,7 @@ extension AppState {
     }
 
     func endHandsFree(_ why: String) {
-        handsFree = false
-        closeEar()
+        setHandsFree(false)
         notify(.handsFreeStopped(why), state: .error)
     }
 
@@ -108,11 +126,14 @@ extension AppState {
             // Leaving Waiting would answer a pending confirmation with no.
             if overlay.model.confirm == nil { overlay.model.set(state: .listening) }
         case .stop:
+            ear.reset()
             stop()
             if overlay.model.state == .listening { overlay.model.set(state: .idle) }
         case .run(let request):
+            guard overlay.model.confirm == nil else { return }
             let typed = draft  // `ask` clears what the user is typing
-            if overlay.model.confirm == nil { overlay.model.set(state: .thinking) }
+            overlay.model.transcript(request)
+            overlay.model.set(state: .thinking)
             ask(request)
             draft = typed
         }

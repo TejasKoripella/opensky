@@ -7,6 +7,9 @@ import FreefallCore
 /// dropped as soon as it is read. Main thread only.
 public final class HandsFreeEar {
     public var onAction: ((WakeGate.Action) -> Void)?
+    /// A plain "stop" can interrupt a task. All other requests still
+    /// require the wake word or its short follow-up window.
+    public var allowBareStop: () -> Bool = { false }
     /// The wake word was said and no request followed.
     public var onExpired: (() -> Void)?
     /// Speech recognition keeps failing; the reason, for the user.
@@ -79,6 +82,7 @@ public final class HandsFreeEar {
             failures = 0
             let action = gate.heard(text, start: said.start, now: cutter.time)
             if action != .ignore { onAction?(action) }
+            else if WakeWord.isStop(text), allowBareStop() { onAction?(.stop) }
         case .failure(let error):
             if !Self.isSilence(error) { failed(error.localizedDescription) }
         }

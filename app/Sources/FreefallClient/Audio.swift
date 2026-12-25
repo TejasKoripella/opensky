@@ -69,18 +69,22 @@ public struct PCMChunker {
     }
 
     public static func littleEndian(_ s: [Int16]) -> Data {
-        var d = Data(capacity: s.count * 2)
-        for v in s {
-            let u = UInt16(bitPattern: v)
-            d.append(UInt8(u & 0xFF))
-            d.append(UInt8(u >> 8))
-        }
-        return d
+        // All supported Mac CPUs are little-endian. Copy a packet in one pass.
+        s.withUnsafeBytes { Data($0) }
     }
 }
 
 /// RMS level in 0...1 (dBFS -50...0 mapped linearly), drives the listening rings.
 public enum AudioLevel {
+    /// About +12 dB for quiet speech, tapering smoothly to unity at full
+    /// scale. No lookahead, noise gate, or hard clipping on loud syllables.
+    static func boost(_ samples: inout [Int16]) {
+        for i in samples.indices {
+            let x = Int(samples[i])
+            samples[i] = Int16(4 * x * 32768 / (32768 + 3 * abs(x)))
+        }
+    }
+
     public static func rms(_ s: [Int16]) -> Double {
         guard !s.isEmpty else { return 0 }
         var sum = 0.0
@@ -140,6 +144,7 @@ public protocol MicrophoneStreaming: AnyObject {
     var onChunk: ((Data) -> Void)? { get set }
     var onLevel: ((Double) -> Void)? { get set }
     var deviceID: UInt32? { get set }
+    var boostQuietSpeech: Bool { get set }
     func start() throws
     func stop()
 }
@@ -155,6 +160,12 @@ public final class MicStreamer: MicrophoneStreaming {
     public private(set) var running = false
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
+    private let boostLock = NSLock()
+    private var boost = false
+    public var boostQuietSpeech: Bool {
+        get { boostLock.withLock { boost } }
+        set { boostLock.withLock { boost = newValue } }
+    }
 
     public init() {}
 
@@ -203,7 +214,8 @@ public final class MicStreamer: MicrophoneStreaming {
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
         if converter == nil { converter = PCMConverter(from: buf.format) }
-        guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
+        guard var samples = converter?.convert(buf), !samples.isEmpty else { return }
+        if boostQuietSpeech { AudioLevel.boost(&samples) }
         onLevel?(AudioLevel.level(samples))
         for c in chunker.push(samples) { onChunk?(c) }
     }
