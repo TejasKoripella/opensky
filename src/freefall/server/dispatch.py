@@ -134,8 +134,8 @@ class WireGate(SafetyGate):
             # are always risk-checked, whatever the config file says; they ask
             # first unless the user turned confirmations off in the app.
             mode=cfg.risk_check if not live else "mutating",
-            confirmations=getattr(session, "confirmations", True),
-            platform=getattr(session, "platform", None),
+            confirmations=session.confirmations,
+            platform=session.platform,
             fast_path=cfg.risk_fast_path,
         )
 
@@ -488,13 +488,13 @@ class SessionBrain(Brain):
 
     def _ax_focus(self, *, lag: bool = True, since: int | None = None):
         s = self.executor.s
-        if lag and getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+        if lag and s.state_t < s.focus_moved_t + FOCUS_REPORT_LAG_S:
             return None
         f = s.state.get("ax_focus")
         if not isinstance(f, dict):
             return None
         after = _cmd_serial(f.get("after_cmd"))
-        floor = getattr(s, "focus_moved_serial", 0)
+        floor = s.focus_moved_serial
         if since is not None:
             floor = min(floor, since)
         if after < floor or after > s.serial:

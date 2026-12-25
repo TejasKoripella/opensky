@@ -112,9 +112,6 @@ class Hub:
         self._nonces.add(nonce)
         return owner_proof(token, OWNER_BRAIN_ROLE, nonce)
 
-    def is_owner(self, data) -> bool:
-        return self.owner_proof(data) is not None
-
     async def websocket(self, ws):
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
