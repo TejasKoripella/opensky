@@ -70,7 +70,7 @@ class Bench:
         from freefall.brain.ahead import screen_of
 
         b, cmd = self.brain, parse_line(line)
-        b._shots_at_press = self.ring.latest(MOTION_SHOTS)
+        b._shots_at_press, b._landing_shots = b._last_shots(), self.ring.latest(MOTION_SHOTS)
         b._screen_at_press = screen_of(await b._read_controls())
         t = self.clock.now()
         b._last_dispatch_t, b._last_posted_client_t = t, t if client else None
@@ -166,6 +166,7 @@ class LandOnPicture(unittest.TestCase):
         await s.learned()
         for tick in range(3):  # a large clock, or a slow spinner, while the model thinks
             s.show(page=9, text="old", clock=tick % 2)
+        await asyncio.sleep(0.8)  # longer ago than _shots_at_press goes back
         self.assertGreater(await s.step(then=[(0.1, dict(page=9, text="old", clock=1))]), FULL)
         # and the scroll still does
         for tick in range(3):

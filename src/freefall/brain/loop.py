@@ -63,7 +63,9 @@ from ..safety.gate import (
     always_ask_target,
     has_line_break,
     leaves_field_at,
+    plain_line,
     presses_focus,
+    risky,
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
@@ -178,8 +180,13 @@ ARRIVE_S = 0.4  # how long typed text may take to show in its field
 SET_S = 1.5  # how long a box or switch may take to show its new state
 MAX_STALE = 3  # replies about a screen that was gone when they came
 MOTION_SHOTS = 5  # pictures in a row that show what moves by itself (a third of a second of video)
+MOTION_S = 0.7  # and none of them older than this: what moved before may have stopped
 FRESH_SHOTS = 3  # new pictures that must show it still moves before a reply beside it may run
 FRESH_S = 0.4  # how long those may take
+RUNS = frozenset({"AXSlider", "AXProgressIndicator"})  # what shows how far a video is
+SAME_VIEW = ("windows", "display", "scale", "region", "hold_generation")  # of a picture: what it is a picture of
+TALK = frozenset({"say", "answer", "note", "task", "wait", "done"})
+CLOCK = re.compile(r"-?\d+(?::\d\d)+(?: ?/ ?\d+(?::\d\d)+)?")
 MAX_LOOKS = 2  # last looks at a task whose done was written before its result could be seen
 LOOK_FIRST = (
     "You wrote done together with the steps, before you could see what they led to. The screenshot shows it now. "
@@ -303,34 +310,43 @@ def _overlaps(el: dict, area: tuple[float, float, float, float]) -> bool:
 
 
 def _controls(table: ElementTable, area: tuple[float, float, float, float]) -> list:
-    """All that is known of the controls, to tell whether they are the same;
-    of one that touches `area` not its value: the clock of a video runs."""
+    """All that is known of the controls, to tell whether they are the same.
+    Only the clock of a video may run: the value of a slider or of a time that
+    touches `area`. Other words there say what is playing."""
     return [
-        (*identity(e), e["w"], e["h"], e.get("layer"), e.get("enabled") is not False, is_on(e)) if _overlaps(e, area) else e
+        {**e, "value": ""}
+        if _overlaps(e, area) and (e.get("role") in RUNS or CLOCK.fullmatch(e.get("value") or "") and is_on(e) is None)
+        else e
         for e in table.elements.values()
         if e.get("role") != WORD_ROLE
     ]
 
 
-def _clear_of(cmd: Command, table: ElementTable, area: tuple[float, float, float, float]) -> bool:
-    """Whether a line has nothing to do with `area`. False when it does not
-    say where it lands: a key, a scroll, a control that is not there yet."""
-    a = cmd.args
-    if cmd.verb in ("say", "answer", "note", "task", "wait", "done"):
-        return True
+def _clear_target(cmd: Command, table: ElementTable, area: tuple[float, float, float, float]) -> dict | None:
+    """The control a line lands on, when it has nothing to do with `area`.
+    None when it may have, and for a line that does not say where it lands
+    (a key, a scroll, a control that is not there yet) or that would need the
+    user's yes: for those the model looks again."""
+    a, elements = cmd.args, table.elements.values()
     if cmd.verb in ("click", "double"):
         x, y = a["x"], a["y"]
-        if area[0] <= x <= area[2] and area[1] <= y <= area[3]:
-            return False
-        under = [e for e in table.elements.values() if e["x"] <= x <= e["x"] + e["w"] and e["y"] <= y <= e["y"] + e["h"]]
-        return not any(_overlaps(e, area) for e in under)
-    if cmd.verb in ("tap", "fill", "set", "await"):
+        under = [e for e in elements if e["x"] <= x <= e["x"] + e["w"] and e["y"] <= y <= e["y"] + e["h"]]
+        if any(_overlaps(e, area) for e in under):
+            return None
+        el = min(under, key=lambda e: e["w"] * e["h"], default=None)
+    elif cmd.verb in ("tap", "fill", "set", "await"):
         if a.get("times", 1) != 1 or a.get("until") or a.get("maybe"):
-            return False
+            return None
         el = pick(cmd.verb, a["name"], table.elements.items()).el
     else:
         el = a.get("element") if cmd.verb in ELEMENT_VERBS else None
-    return el is not None and el.get("role") != WORD_ROLE and not _overlaps(el, area)
+    if el is None or el.get("role") == WORD_ROLE or not element_name(el) or _overlaps(el, area):
+        return None
+    if SafetyGate.floor(cmd, targets=[el]) or always_ask_target(el, list(elements), weak=True):
+        return None
+    if "text" in a and (not plain_line(a["text"]) or risky(a["text"])):
+        return None  # a line break sends it
+    return el
 
 
 def sends_keys(cmd: Command) -> bool:
@@ -771,11 +787,13 @@ class Brain:
         self._shots_at_press: list[Frame] = []  # the pictures right before it: what moved then moves by itself
         self._acted = False  # an action was sent since the last wait for one to land
         self._landing: Command | None = None  # that action, when a picture alone can show that it landed
+        self._landing_shots: list[Frame] = []  # the pictures right before it, however old: a clock ticks once a second
         self._landing_box: tuple[int, int, int, int] | None = None  # the field it typed into, when known
         self._landing_seen: tuple[tuple, Frame | None] = ((), None)  # the pictures compared last, and the answer
         self._landed_seq = 0  # the newest picture when that wait ended
         self._landed_early: tuple | None = None  # what that wait was for, when a picture ended it
         self._rests: dict[tuple, bool] = {}  # by action and app: whether the first new picture was all of it
+        self._shots_at_look: list[Frame] = []  # the pictures right before the model was last asked
         self._stale_look = False  # this reply was about a screen that has changed since
         self._shown_controls: set[tuple] = set()  # what was on the screen this turn's reply is about
         self._told = 0  # confirmed lines the model has seen
@@ -1939,7 +1957,7 @@ class Brain:
         changes0 = getattr(self.ring, "changes", None)  # counted, not timed: see _settle
         seq0 = getattr(self.ring, "seq", None)
         if cmd.verb in MUTATING:
-            self._shots_at_press = self.ring.latest(MOTION_SHOTS)
+            self._shots_at_press, self._landing_shots = self._last_shots(), self.ring.latest(MOTION_SHOTS)
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         else:
@@ -2271,7 +2289,8 @@ class Brain:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
-        shots = [f for f in self.ring.latest(MOTION_SHOTS) if f.seq <= frame.seq]
+        shots = [f for f in self._last_shots() if f.seq <= frame.seq]
+        last_look, self._shots_at_look = self._shots_at_look, shots
         self.draw_budget.new_turn()
         # The element table read for this frame (the client sends it just
         # after the frame); none when the client sends no tables or its newest
@@ -2401,14 +2420,19 @@ class Brain:
                     return
                 cmd, timing, assessment, plan = item
                 ends = cmd.verb in ("answer", "el_answer", "done") and self._landed_early is not None
-                if first and (cmd.verb in ACTS or ends):
+                if first and ends:
+                    # Dropped by any change, a video too. The first action after it is still looked at below.
+                    await self._rest_of_landing(frame, looked_at)
+                    self._stale_look = await self._moved_on(frame, looked_at)
+                    first = not self._stale_look
+                elif first and cmd.verb in ACTS:
                     # The last step's effect may have come only while the model
                     # thought: what it writes now would do that step again.
-                    if ends:
-                        await self._rest_of_landing(frame, looked_at)
                     first, self._stale_look = False, await self._moved_on(frame, looked_at)
                     if self._stale_look and looked_now:
-                        self._stale_look = not await self._beside_motion(shots, looked_at, written, all_written)
+                        self._stale_look = not await self._beside_motion(
+                            [last_look, self._shots_at_press, shots], looked_at, written, all_written, assessments
+                        )
                 if self._stale_look:
                     if assessment is not None:
                         assessment.cancel()
@@ -3139,7 +3163,7 @@ class Brain:
         if self._landing is None or posted is None:
             return None  # without the input's time an older picture could count
         # By the time each was taken: they can arrive late and out of order.
-        shots = {f.seq: f for f in (*self._shots_at_press, *self.ring.latest(1 << 16)) if "captured" in f.meta}
+        shots = {f.seq: f for f in (*self._landing_shots, *self.ring.latest(1 << 16)) if "captured" in f.meta}
         taken = sorted(shots.values(), key=lambda f: (f.meta["captured"], f.seq))
         before = [f for f in taken if f.meta["captured"] <= posted]
         if not before or len(before) == len(taken):
@@ -3179,6 +3203,10 @@ class Brain:
         except Exception:
             return False
 
+    def _last_shots(self) -> list[Frame]:
+        now = self.clock.now()
+        return [f for f in self.ring.latest(MOTION_SHOTS) if now - f.t <= MOTION_S]
+
     def _still_beside(self, box: tuple[int, int, int, int], since: float) -> bool:
         """Outside `box` the picture changed with the last action, and not
         after `since`. The controls can be new before a picture shows it."""
@@ -3194,22 +3222,28 @@ class Brain:
             return False
 
     async def _beside_motion(
-        self, shots: list[Frame], table: ElementTable, written: list[Command], all_written: asyncio.Event
+        self,
+        looks: list[list[Frame]],
+        table: ElementTable,
+        written: list[Command],
+        all_written: asyncio.Event,
+        assessments: list[asyncio.Task],
     ) -> bool:
         """The picture changed under a reply, but only where something (a
         video) moved by itself already, and nothing in the reply has to do
         with that place. True only when all of it was seen: the same spots
-        moved before the last action (so they are not its effect) and again
-        in `shots`, right before the model was asked; they still move;
-        nothing else changed; and the controls are the same."""
-        now_moves, moved = _moving(shots), _moving(self._shots_at_press)
-        if now_moves is None or moved is None or not table.elements or table.truncated:
+        moved in each of `looks` (before the model was asked the last time,
+        so before anything its reply did; before the last action; and right
+        before it was asked now); they still move; nothing else changed; the
+        controls are the same; and no line would need the user's yes."""
+        boxes = [_moving(shots) for shots in looks]
+        if None in boxes or not table.elements or table.truncated:
             return False
-        x, y = max(now_moves[0], moved[0]), max(now_moves[1], moved[1])
-        w = min(now_moves[0] + now_moves[2], moved[0] + moved[2]) - x
-        h = min(now_moves[1] + now_moves[3], moved[1] + moved[3]) - y
+        x, y = max(b[0] for b in boxes), max(b[1] for b in boxes)
+        w, h = min(b[0] + b[2] for b in boxes) - x, min(b[1] + b[3] for b in boxes) - y
         if w <= 0 or h <= 0:
             return False
+        shots = looks[-1]
         box, frame = (x, y, w, h), shots[-1]
         area = (x - 24, y - 24, x + w + 24, y + h + 24)  # and the edge changed_beyond leaves out with it
         before = _controls(table, area)
@@ -3221,7 +3255,7 @@ class Brain:
                 now is not None
                 and not now.truncated
                 and _controls(now, area) == before
-                and f.meta.get("windows") == frame.meta.get("windows")
+                and all(f.meta.get(k) == frame.meta.get(k) for k in SAME_VIEW)
                 and not changed_beyond(frame.jpeg, f.jpeg, box)
             )
 
@@ -3229,7 +3263,8 @@ class Brain:
             if not same(await self._read_controls(), self.ring.newest()):
                 return False  # at once: no waiting for the rest of a reply that will not run
             await all_written.wait()
-            if not all(_clear_of(c, table, area) for c in written):
+            targets = [_clear_target(c, table, area) for c in written if c.verb not in TALK]
+            if None in targets or any(v.action != "allow" for v in await asyncio.gather(*assessments)):
                 return False
             # Something drawn over the video stands still there, which only
             # pictures from here on can show.
@@ -3241,6 +3276,8 @@ class Brain:
                 return False
             if not all(same(now, f) for f in fresh) or drawn_over(frame.jpeg, [f.jpeg for f in fresh]):
                 return False
+            if any(changed_inside(frame.jpeg, fresh[-1].jpeg, (e["x"], e["y"], e["w"], e["h"])) for e in targets):
+                return False  # too small a change for the whole picture, but on what it is about to press
         except Exception:
             return False
         self._log("kept_beside_motion", area=list(area))
