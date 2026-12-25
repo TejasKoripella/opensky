@@ -2,9 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// Freefall's own windows as the drive-mode click check sees them. AppKit
-/// state lives on the main thread, but commands run on the input queue, and
-/// `ClientSession.halt` waits on that queue from main, so the check cannot
-/// ask main. The overlay publishes here instead and the check reads a copy.
+/// state lives on the main thread, but commands run on the input queue, which
+/// must not wait for main, so the check cannot ask main. The overlay publishes here instead and the check reads a copy.
 public enum OwnWindows {
     private static let lock = NSLock()
     private static var clickThrough: Set<Int> = []
@@ -41,7 +40,7 @@ public enum OwnWindows {
     /// When it covers a point about to be clicked, ask the overlay to move it
     /// and wait briefly. This never lets a click through: the caller still
     /// checks what is on top, and refuses if the pill did not move in time
-    /// (the main thread may be waiting for this queue).
+    /// (the main thread may be busy).
     static func makeWay(for points: [CGPoint], timeout: Double = 0.2) {
         guard !Thread.isMainThread, pillCovers(points) else { return }
         lock.lock()

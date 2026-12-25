@@ -59,7 +59,16 @@ public final class Executor {
     public var targetApp: String?
     public let poster: EventPoster
     public let clock: SessionClock
-    public private(set) var held = HeldState()
+    /// Every event is posted and noted in `held` under this lock, never during
+    /// a sleep or an AX call. So a stop on the main thread waits for one event
+    /// at most, lets go of all that is down, and the running action, which
+    /// looks at `isStopped` under the same lock, presses nothing after it.
+    private let lock = NSRecursiveLock()
+    private var _held = HeldState()
+    public private(set) var held: HeldState {
+        get { lock.withLock { _held } }
+        set { lock.withLock { _held = newValue } }
+    }
     /// Where the last posted pointer event went, and where the held mouse
     /// button went down (global points). A stop lets go there, not over
     /// whatever the pointer was dragged onto.
@@ -68,7 +77,11 @@ public final class Executor {
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
-    public private(set) var lastPID: pid_t?
+    public private(set) var lastPID: pid_t? {
+        get { lock.withLock { _lastPID } }
+        set { lock.withLock { _lastPID = newValue } }
+    }
+    private var _lastPID: pid_t?
     /// Background mode tries AX before events. Off = always CGEventPostToPid.
     public var preferAX = true
     /// OS events actually posted (not planned), for proofs and tests.
@@ -76,7 +89,11 @@ public final class Executor {
     /// Element focused by the last background click, used by `type`.
     var lastFocused: AXNode?
     /// Only the next command can use a verified background Cmd+A.
-    private(set) var selectedAll: SelectedAll?
+    private(set) var selectedAll: SelectedAll? {
+        get { lock.withLock { _selectedAll } }
+        set { lock.withLock { _selectedAll = newValue } }
+    }
+    private var _selectedAll: SelectedAll?
     /// Drive mode with a target app refuses clicks that would land on another
     /// app's window. Sessions set this from the capture mode: on in Private
     /// mode, off when the whole screen is shared (the agent may act on any window).
@@ -195,7 +212,11 @@ public final class Executor {
     var shortcutModifierHeld: Bool { !Self.chordKeys(held.keys).isDisjoint(with: ["cmd", "control"]) }
     static let shortcutFlags = (Keys.modifierFlags["cmd"] ?? 0) | (Keys.modifierFlags["control"] ?? 0)
     /// Private Drive: the shared app's pid once keys went to it.
-    private(set) var keyPID: pid_t?
+    private(set) var keyPID: pid_t? {
+        get { lock.withLock { _keyPID } }
+        set { lock.withLock { _keyPID = newValue } }
+    }
+    private var _keyPID: pid_t?
     static func isKey(_ e: OSEvent) -> Bool { e.kind == .keyDown || e.kind == .keyUp || e.kind == .unicode }
     static let keysOffTarget = "target_not_front: the shared app is not in front; keys would reach another app"
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
@@ -247,6 +268,21 @@ public final class Executor {
     }
 
     // MARK: - Execute
+
+    struct Stopped: Error, CustomStringConvertible { let description = "stopped" }
+    /// Whether the user stopped the action that runs now. It looks before each
+    /// event, AX write and app launch, and while it waits.
+    var isStopped: Bool { exiting || stopCheck() }
+    private var stopCheck: () -> Bool = { false }
+    private var exiting = false
+
+    /// Runs one action that ends early once `stopped` is true. The caller
+    /// makes it true before it calls `releaseAll`.
+    func run(until stopped: @escaping () -> Bool, _ action: () -> ExecOutcome) -> ExecOutcome {
+        stopCheck = stopped
+        defer { stopCheck = { false } }
+        return action()
+    }
 
     /// Marks the time this executor acts, so nothing it posts can approve
     /// the confirmation pill.
@@ -303,8 +339,13 @@ public final class Executor {
             // (a wait plans a sleep, which the session runs off this queue).
             return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), cursor: cursor)
         case .dryRun:
-            held = planHeld
-            for e in planned { try? poster.post(e, to: .system) }
+            let ran = lock.withLock {
+                if isStopped { return false }
+                held = planHeld
+                for e in planned { try? poster.post(e, to: .system) }
+                return true
+            }
+            guard ran else { return ExecOutcome(ok: false, error: "stopped", via: "none", planned: planned, cursor: cursor) }
             return ExecOutcome(ok: true, via: cmd.isMutating || cursor != nil ? "dry-run" : "noop", postedAt: clock.now(),
                                planned: planned, cursor: cursor)
         case .drive:
@@ -382,6 +423,10 @@ public final class Executor {
         do {
             for e in evs {
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
+                let posts = e.kind != .sleep  // a stop never waits for a sleep
+                if posts { lock.lock() }
+                defer { if posts { lock.unlock() } }
+                if isStopped { throw Stopped() }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the
                 // keys were held. Nor system shortcuts where keys stay in the
@@ -434,6 +479,7 @@ public final class Executor {
         }
 
         guard let pid = targetPID(at: cursor) else { return fail("no_target_app") }
+        if isStopped { return fail("stopped") }
         if !held.isEmpty && lastPID != pid {
             releaseAll()
             return fail("target_changed")
@@ -490,7 +536,7 @@ public final class Executor {
             guard let n = node else { break }
             if n.isText {
                 let t = clock.now()
-                guard n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
+                guard !isStopped, n.set(kAXFocusedAttribute, kCFBooleanTrue) else { return nil }
                 lastFocused = n
                 var obs = n.summary
                 obs["focused"] = String(AXNode.application(pid: n.pid).focused.map { CFEqual($0.element, n.element) } ?? false)
@@ -498,7 +544,7 @@ public final class Executor {
             }
             if AXNode.pressRoles.contains(n.role), n.actions.contains(kAXPressAction) {
                 let t = clock.now()
-                guard n.perform(kAXPressAction) else { return nil }
+                guard !isStopped, n.perform(kAXPressAction) else { return nil }
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: n.summary, planned: planned, cursor: cursor)
             }
             node = n.parent
@@ -567,10 +613,14 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "stale_target", via: "none")
         }
         let range = NSRange(location: 0, length: value.utf16.count)
-        guard field.isSettable(kAXSelectedTextRangeAttribute), field.setRange(range), field.readRange() == range else {
+        guard field.isSettable(kAXSelectedTextRangeAttribute), !isStopped, field.setRange(range), field.readRange() == range else {
             return ExecOutcome(ok: false, error: "selection_unverified", via: "none")
         }
-        selectedAll = SelectedAll(pid: pid, field: field, matchesFocus: matchesFocus, range: range, valueHash: value.hashValue)
+        lock.withLock {  // a stop also drops the selection: the next task's text must not replace it
+            if !isStopped {
+                selectedAll = SelectedAll(pid: pid, field: field, matchesFocus: matchesFocus, range: range, valueHash: value.hashValue)
+            }
+        }
         return ExecOutcome(ok: true, via: "ax-select-all", postedAt: t, planned: planned)
     }
 
@@ -585,7 +635,7 @@ public final class Executor {
         }
         let t = clock.now()
         let expected = Self.normalizeAXText(text)
-        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable),
+        guard let attribute = [kAXSelectedTextAttribute, kAXValueAttribute].first(where: field.isSettable), !isStopped,
               field.set(attribute, text), waitForAXValue(field, matching: { Self.normalizeAXText($0) == expected }) != nil else {
             // An ambiguous write must never be retried as an append.
             return ExecOutcome(ok: false, error: "replacement_unverified", via: "none")
@@ -635,6 +685,7 @@ public final class Executor {
         let maxPolls = max(0, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
         for attempt in 0...maxPolls {
             if let after = field.readValue(), accept(after) { return after }
+            if isStopped { return nil }
             if attempt < maxPolls { axTypeSleep(stepUs) }
         }
         return nil
@@ -652,7 +703,7 @@ public final class Executor {
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
         // 1) Replace the selection (inserts at the caret, like typing).
-        if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
+        if field.isSettable(kAXSelectedTextAttribute), !isStopped, field.set(kAXSelectedTextAttribute, text) {
             if field.isSecure {
                 return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
             }
@@ -666,7 +717,7 @@ public final class Executor {
         // fields report `"\n"` as their empty-block sentinel; drop it so we do
         // not prepend a stray leading newline/space before the dictated text.
         let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
-        if field.isSettable(kAXValueAttribute), field.set(kAXValueAttribute, nextValue) {
+        if field.isSettable(kAXValueAttribute), !isStopped, field.set(kAXValueAttribute, nextValue) {
             if field.isSecure {
                 return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
             }
@@ -690,7 +741,7 @@ public final class Executor {
         }
         guard f.actions.contains(action) else { return nil }
         let t = clock.now()
-        guard f.perform(action) else { return nil }
+        guard !isStopped, f.perform(action) else { return nil }
         return ExecOutcome(ok: true, via: "ax-confirm", postedAt: t, observed: f.summary, planned: planned)
     }
 
@@ -806,6 +857,7 @@ public final class Executor {
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
+        if isStopped { return fail("stopped") }
         let t = clock.now()
         if let err = performOpen(target, mode == .drive) { return fail(err) }
         // Background opens without bringing the app forward, so nothing says
@@ -887,7 +939,7 @@ public final class Executor {
         let deadline = Date().addingTimeInterval(launchWait)
         while true {
             if let pid = runningPID(path) { return pid }
-            if Date() >= deadline { return nil }
+            if isStopped || Date() >= deadline { return nil }
             usleep(50_000)
         }
     }
@@ -939,7 +991,7 @@ public final class Executor {
         let t = clock.now()
 
         func focus() -> Bool {
-            guard node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
+            guard !isStopped, node.set(kAXFocusedAttribute, kCFBooleanTrue) else { return false }
             lastFocused = node
             return true
         }
@@ -959,7 +1011,7 @@ public final class Executor {
         case .pressElement:
             if node.isText {
                 if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
-            } else if node.actions.contains(kAXPressAction), node.perform(kAXPressAction) {
+            } else if node.actions.contains(kAXPressAction), !isStopped, node.perform(kAXPressAction) {
                 return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
             }
             return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
@@ -1017,7 +1069,8 @@ public final class Executor {
                                          : targetPID(at: nil)
         let lastSecure = pid.map { p in lastFocused.map { $0.pid == p && $0.isSecure } ?? false } ?? false
         return Self.secureOrUnread(pid: pid, lastSecure: lastSecure, read: { p in
-            SecureFieldMask.enableManualAccessibility(pid: p)  // Electron apps list their fields only then
+            // Not after a stop: closing the session has put these apps back as they were.
+            if !isStopped { SecureFieldMask.enableManualAccessibility(pid: p) }  // Electron apps list their fields only then
             return SecureFieldMask.focusedField(.app(p), Self.focusAX)
         }, pageClean: { SecureFieldMask.checkRememberedPage($0) == .clean })
     }
@@ -1106,7 +1159,7 @@ public final class Executor {
         let deadline = Date().addingTimeInterval(frontmostWait)
         while true {
             if frontmostPID() == pid { return true }
-            if !(Date() < deadline) { return false }  // `<` only: see #1167
+            if isStopped || !(Date() < deadline) { return false }  // `<` only: see #1167
             usleep(20_000)
         }
     }
@@ -1114,24 +1167,38 @@ public final class Executor {
     // MARK: - Stop
 
     /// Release every held key and button. Returns the names released
-    /// (for `computer.input.nack.released`).
+    /// (for `computer.input.nack.released`). Safe from any thread, also while
+    /// an action runs.
     @discardableResult
-    public func releaseAll() -> [String] {
-        selectedAll = nil
-        let names = held.names
+    public func releaseAll() -> [String] { lock.withLock { releaseHeld() } }
+
+    /// The process is going away: release what is held and post nothing more.
+    /// A signal can stop the thread that posts, so this waits for it only briefly.
+    func releaseAtExit() {
+        let locked = lock.lock(before: Date().addingTimeInterval(0.2))
+        defer { if locked { lock.unlock() } }
+        exiting = true
+        releaseHeld()
+    }
+
+    /// Under `lock`; reads the stored values, as `releaseAtExit` may be without it.
+    @discardableResult
+    private func releaseHeld() -> [String] {
+        _selectedAll = nil
+        let names = _held.names
         guard !names.isEmpty else { return [] }
         // Esc twice, a takeover, a closed connection or a crash: the button
         // goes back to where it went down before it is let go.
-        let evs = EventPlanner.releaseAll(&held, at: pressedAt.map { (x: Double($0.x), y: Double($0.y)) })
+        let evs = EventPlanner.releaseAll(&_held, at: pressedAt.map { (x: Double($0.x), y: Double($0.y)) })
         pressedAt = nil
         switch mode {
         case .dryRun, .guide: break
         case .drive:
             // Private Drive posted keys to the shared app: release them there.
-            let keys: PostTarget = keyPID.map { .process($0) } ?? .system
+            let keys: PostTarget = _keyPID.map { .process($0) } ?? .system
             for e in evs { try? poster.post(e, to: Self.isKey(e) ? keys : .system) }
         case .background:
-            if let pid = lastPID { for e in evs { try? poster.post(e, to: .process(pid)) } }
+            if let pid = _lastPID { for e in evs { try? poster.post(e, to: .process(pid)) } }
         }
         return names
     }

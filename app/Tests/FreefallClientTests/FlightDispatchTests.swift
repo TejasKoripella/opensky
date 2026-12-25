@@ -233,7 +233,7 @@ import Testing
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
         DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(50)) { gate.signal() }
-        s.userStop()  // waits on the executor queue, so the queued click runs after the stop
+        s.userStop()  // the queued click's turn comes after the stop
         overlay.model.advance(pointer: .zero, now: BuddyModel.now + 2)  // the flight lands
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(done == 0 && s.inFlight == nil && s.queue.isEmpty)

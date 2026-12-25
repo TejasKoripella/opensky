@@ -28,10 +28,12 @@ public enum PostError: Error, CustomStringConvertible, Equatable {
 
 /// Records events instead of posting them (dry-run and tests).
 public final class RecordingPoster: EventPoster {
-    public private(set) var log: [(OSEvent, PostTarget)] = []
+    private let lock = NSLock()
+    private var events: [(OSEvent, PostTarget)] = []
+    public var log: [(OSEvent, PostTarget)] { lock.withLock { events } }
     public init() {}
-    public func post(_ e: OSEvent, to target: PostTarget) throws { log.append((e, target)) }
-    public func clear() { log.removeAll() }
+    public func post(_ e: OSEvent, to target: PostTarget) throws { lock.withLock { events.append((e, target)) } }
+    public func clear() { lock.withLock { events.removeAll() } }
 }
 
 /// Builds CGEvents tagged with `Freefall.eventTag` and posts them.
@@ -99,10 +101,13 @@ public final class CGEventPoster: EventPoster {
     private var downStrokes: [String: KeyStroke] = [:]
 
     public func post(_ e: OSEvent, to target: PostTarget) throws {
+        if e.kind == .sleep {  // before any state: a stop may post from another thread meanwhile
+            if e.ms > 0 { usleep(useconds_t(e.ms) * 1000) }
+            return
+        }
         let point = (e.x != nil && e.y != nil) ? CGPoint(x: e.x!, y: e.y!) : currentPoint(target)
         switch e.kind {
-        case .sleep:
-            if e.ms > 0 { usleep(useconds_t(e.ms) * 1000) }
+        case .sleep: break
         case .mouseMove, .mouseDown, .mouseUp, .mouseDrag:
             let t = mouseTypes(e.button)
             let type: CGEventType
