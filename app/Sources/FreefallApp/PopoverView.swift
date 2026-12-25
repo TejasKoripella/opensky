@@ -144,7 +144,7 @@ struct PopoverView: View {
 
     var header: some View {
         HStack(spacing: 8) {
-            DropMark(size: 16)
+            CloudMark(size: 20)
             Text("Freefall").font(T.headline).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {

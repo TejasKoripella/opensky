@@ -1,42 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
-/// at (3, 3), which is the hotspot.
-public struct DropShape: Shape {
-    public init() {}
-    public func path(in rect: CGRect) -> Path {
-        let k = rect.width / 28
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
-        var path = Path()
-        path.move(to: p(3, 3))
-        path.addLine(to: p(18.43, 7.34))
-        let c = p(16, 16)
-        let a0 = atan2(7.34 - 16, 18.43 - 16)
-        let a1 = atan2(18.43 - 16, 7.34 - 16)
-        path.addArc(center: c, radius: 9 * k, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// Freefall's own cursor: an arrow in a 28 pt box with its tip at (3, 3),
-/// which is the hotspot. Orange with a white edge, so it is never mistaken
-/// for the user's pointer.
-public struct CursorShape: Shape {
-    public init() {}
-    public func path(in rect: CGRect) -> Path {
-        let k = rect.width / 28
-        let points: [(CGFloat, CGFloat)] = [
-            (3, 3), (3, 21.5), (7.6, 17.4), (10.6, 24), (13.9, 22.5), (11, 16.2), (17.2, 15.9),
-        ]
-        var path = Path()
-        path.addLines(points.map { CGPoint(x: rect.minX + $0.0 * k, y: rect.minY + $0.1 * k) })
-        path.closeSubpath()
-        return path
-    }
-}
-
 /// Inner glyph: pause bars, check or "!".
 struct BuddyGlyph: View {
     let state: BuddyState
@@ -65,18 +29,16 @@ struct BuddyGlyph: View {
     }
 }
 
-/// The companion body with its state effects. 28 x 28, tip at (3, 3).
+/// The companion: a black cursor in a blue glow, so it is never mistaken for
+/// the user's pointer. A badge marks the states that need a look. 28 x 28,
+/// tip at (3, 3).
 public struct BuddyView: View {
     public let state: BuddyState
-    public var micLevel: Double = 0
-    public var time: Double = 0
     public var breath: Double = 0
     public var burst: Double? = nil  // seconds since a done burst started
 
-    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
+    public init(state: BuddyState, breath: Double = 0, burst: Double? = nil) {
         self.state = state
-        self.micLevel = micLevel
-        self.time = time
         self.breath = breath
         self.burst = burst
     }
@@ -85,29 +47,13 @@ public struct BuddyView: View {
         switch state {
         case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
         case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
+        case .working: return (Theme.Palette.canopy.opacity(0.85), 9, 1)
+        default: return (Theme.Palette.canopy.opacity(0.65), 7, 1)
         }
     }
 
     public var body: some View {
-        let reduce = Theme.Motion.reduce
         ZStack {
-            if state == .listening {
-                let lv = micLevel
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
-                    .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 10, y: 13)
-                if !reduce {
-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
-                        .frame(width: 22, height: 22)
-                        .scaleEffect(1.3 + lv * 1.3)
-                        .opacity(0.22)
-                        .position(x: 10, y: 13)
-                }
-            }
             if let b = burst, b < 0.6 {
                 Circle().stroke(Theme.Palette.landed, lineWidth: 2)
                     .frame(width: 22, height: 22)
@@ -115,22 +61,18 @@ public struct BuddyView: View {
                     .opacity(0.5 * (1 - b / 0.6))
                     .position(x: 10, y: 13)
             }
-            // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            CursorShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            CursorShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
-            if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(CursorShape())
-            }
+            // The white edge sits outside the black, so the arrow keeps its weight.
             if Theme.Accessibility.increaseContrast {
-                CursorShape().stroke(Theme.Palette.ink.opacity(0.6), style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
+                CursorShape().stroke(.black, style: StrokeStyle(lineWidth: 5, lineJoin: .round))
             }
-            CursorShape().stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+            CursorShape().stroke(.white, style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+            CursorShape().fill(.black)
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
         .compositingGroup()
         .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+        .scaleEffect(1 + 0.035 * breath, anchor: Theme.Buddy.pivot)
         .offset(y: -1.5 * breath)
         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
         .accessibilityHidden(true)
@@ -140,25 +82,44 @@ public struct BuddyView: View {
 extension BuddyState {
     /// States with a mark on the cursor.
     var hasBadge: Bool { self == .paused || self == .waiting || self == .error || self == .done }
-    var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
 }
 
-/// A light band sweeping across at 115 degrees every 1.1 s.
-struct ShimmerBand: View {
+/// Freefall at the top of the screen while it does something: the cloud, and
+/// a pill with the state and Stop hanging from it.
+public struct StatusIndicator<Pill: View>: View {
+    static var cloud: CGFloat { 54 }
+    /// How far the cloud overlaps the pill.
+    static var overlap: CGFloat { 7 }
+
+    let state: BuddyState
+    let micLevel: Double
     let time: Double
-    var body: some View {
-        let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Color.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
-        let x: CGFloat = -24 + 48 * CGFloat(phase)
-        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-            .frame(width: 14, height: 48)
-            .rotationEffect(.degrees(25))
-            .offset(x: x)
-            .frame(width: 28, height: 28)
+    let pill: Pill
+
+    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, @ViewBuilder pill: () -> Pill) {
+        self.state = state
+        self.micLevel = micLevel
+        self.time = time
+        self.pill = pill()
+    }
+
+    public var body: some View {
+        let still = Theme.Motion.reduce
+        let turning = !still && (state == .thinking || state == .working)
+        VStack(spacing: -Self.overlap) {
+            CloudMark(.soft(state), size: Self.cloud, spin: .degrees(turning ? (time * 40).truncatingRemainder(dividingBy: 360) : 0))
+                .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+                // The cloud swells with the user's voice.
+                .scaleEffect(state == .listening && !still ? 1 + 0.16 * micLevel : 1, anchor: .bottom)
+                .zIndex(1)
+                .allowsHitTesting(false)
+            pill
+        }
+        .fixedSize()
     }
 }
 
-/// Capsule under the buddy: state dot, word, stop button.
+/// The capsule under the cloud: what Freefall is doing, and Stop.
 public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
@@ -173,24 +134,29 @@ public struct LabelPill: View {
     }
 
     public var body: some View {
-        HStack(spacing: 7) {
-            Circle().fill(state.dot).frame(width: 6, height: 6)
-                .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
+        HStack(spacing: 8) {
             labelText
             Button(action: onStop) {
                 ZStack {
-                    Circle().fill(Theme.Palette.ink.opacity(0.10))
-                    RoundedRectangle(cornerRadius: 1.5).fill(Theme.Palette.ink).frame(width: 7, height: 7)
+                    Circle().fill(Theme.Palette.ink)
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.surface).frame(width: 7.5, height: 7.5)
                 }
                 .frame(width: 18, height: 18)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Stop task")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 26)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .padding(.leading, 13)
+        .padding(.trailing, 6)
+        .frame(height: 30)
+        .background {
+            // Solid, so the word reads over any window; the shadow falls from
+            // the capsule alone, not from the text on it.
+            Capsule().fill(Theme.Palette.surface)
+                .overlay(Capsule().stroke(Theme.Accessibility.increaseContrast ? Theme.Palette.ink.opacity(0.5) : Theme.Palette.hairline, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+        }
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Freefall, \(text)")

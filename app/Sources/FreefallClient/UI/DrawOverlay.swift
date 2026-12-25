@@ -219,6 +219,7 @@ final class DrawPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         isMovable = false
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        canHide = false  // as OverlayPanel
         setFrame(frame, display: false)
     }
 

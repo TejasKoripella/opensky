@@ -5,8 +5,9 @@ import FreefallClient
 import FreefallCore
 import SwiftUI
 
-// Freefall: menu-bar app. The Drop lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// Freefall: an app in the Dock and the menu bar. The cursor and the indicator
+// live on screen; this shell is the quiet utility around them (popover,
+// onboarding, settings, history).
 //
 //   Freefall.app                      normal launch
 //   FreefallApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
@@ -34,9 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
-    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
-    /// nothing sends them to the focused field, so a key could not be pasted.
+    /// The menu bar while Freefall is in front. AppKit also finds the editing shortcuts
+    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) here: without them a key could not be pasted.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
@@ -44,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Freefall", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        others.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -59,6 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
+        let windowItem = NSMenuItem()
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = window
+        main.addItem(windowItem)
         NSApp.mainMenu = main
     }
 
@@ -130,9 +143,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening Freefall again (Dock, Finder, Spotlight) opens the command box,
-    /// so it is reachable even when the menu-bar icon hides behind the notch.
+    /// The Dock icon, or opening Freefall again from Finder or Spotlight, opens
+    /// the command box, so it is reachable even when the menu-bar icon hides
+    /// behind the notch. A minimized window comes back first.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let w = windows.values.first(where: \.isMiniaturized) {
+            w.makeKeyAndOrderFront(nil)
+            return false
+        }
         if !state.onboarded { show("onboarding") } else { openCommandBox() }
         return false
     }
@@ -463,29 +481,30 @@ enum AppWindows {
     }
 }
 
-/// Menu-bar icon: template outline, with an orange dot during tasks or microphone capture.
+/// Menu-bar icon: the cloud and its cursor as a template, with a blue dot
+/// during tasks or microphone capture.
 enum StatusIcon {
     static func image(running: Bool) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let img = NSImage(size: size, flipped: true) { _ in
-            let k: CGFloat = 14 / 28
-            let p = NSBezierPath()
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }
-            p.move(to: pt(3, 3))
-            p.line(to: pt(18.43, 7.34))
-            p.appendArc(withCenter: pt(16, 16), radius: 9 * k, startAngle: atan2(7.34 - 16, 18.43 - 16) * 180 / .pi,
-                        endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
-            p.close()
-            p.lineWidth = 1.4
-            NSColor.black.setStroke()
-            p.stroke()
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            guard let c = NSGraphicsContext.current?.cgContext else { return false }
+            // With the dot it is no template, so it follows a dark menu bar itself.
+            let ink = (running ? NSColor.labelColor : .black).cgColor
+            c.addPath(CloudShape().path(in: CGRect(x: 1.25, y: 1.25, width: 15.5, height: 15.5)).cgPath)
+            c.setLineWidth(1.3)
+            c.setLineJoin(.round)
+            c.setStrokeColor(ink)
+            c.strokePath()
+            c.addPath(CursorShape().path(in: CGRect(x: 4.9, y: 4.8, width: 10.5, height: 10.5)).cgPath)
+            c.setFillColor(ink)
+            c.fillPath()
             if running {
-                NSColor(srgbRed: 1, green: 0.384, blue: 0.2, alpha: 1).setFill()
-                NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
+                c.setFillColor(NSColor.systemBlue.cgColor)
+                c.fillEllipse(in: CGRect(x: 12.5, y: 12.5, width: 5, height: 5))
             }
             return true
         }
         img.isTemplate = !running
+        img.cacheMode = .never  // redrawn when the menu bar turns light or dark
         return img
     }
 }
@@ -542,6 +561,6 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)  // a Dock icon
     withExtendedLifetime(delegate) { app.run() }
 }

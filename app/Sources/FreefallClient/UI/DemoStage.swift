@@ -61,9 +61,9 @@ public final class DemoCard: ObservableObject {
 public struct BuddySheetView: View {
     public init() {}
     let states: [(BuddyState, String, String)] = [
-        (.idle, "Idle", "Follows your cursor"),
-        (.listening, "Listening", "Rings follow your voice"),
-        (.thinking, "Thinking", "A light shimmer"),
+        (.idle, "Idle", "A cursor of its own"),
+        (.listening, "Listening", "Swells with your voice"),
+        (.thinking, "Thinking", "The cloud turns"),
         (.working, "Working", "Flies, leaves a trail"),
         (.paused, "Paused", "Amber and still"),
         (.error, "Can't find Search", "One shake, plain words"),
@@ -78,18 +78,16 @@ public struct BuddySheetView: View {
                     VStack(spacing: 0) {
                         ZStack {
                             Theme.Palette.surfaceSunken
-                            VStack(spacing: 14) {
-                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
-                                    .scaleEffect(1.6)
-                                    .frame(width: 48, height: 48)
+                            VStack(spacing: 18) {
                                 if s.0 != .idle {
-                                    LabelPill(state: s.0, text: s.1, time: t, onStop: {})
-                                } else {
-                                    Color.clear.frame(height: 26)
+                                    StatusIndicator(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t) {
+                                        LabelPill(state: s.0, text: s.1, time: t, onStop: {})
+                                    }
                                 }
+                                BuddyView(state: s.0).scaleEffect(1.4).frame(width: 36, height: 36)
                             }
                         }
-                        .frame(height: 120)
+                        .frame(height: 170)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(s.0 == .error ? "Error" : s.1).font(Theme.Typography.headline).foregroundStyle(Theme.Palette.ink)
                             Text(s.2).font(Theme.Typography.callout).foregroundStyle(Theme.Palette.ink2)

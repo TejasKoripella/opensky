@@ -119,6 +119,34 @@ public final class BuddyModel: ObservableObject {
     var previewHome: CGPoint?
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
+
+    /// Where the indicator hangs along the top of the screen. The middle,
+    /// unless Freefall has to act on what is under it there.
+    public enum Place: CaseIterable, Sendable {
+        case middle, right, left
+        var fraction: CGFloat { self == .middle ? 0.5 : self == .right ? 0.78 : 0.22 }
+    }
+    @Published public private(set) var place: Place = .middle {
+        didSet { if place != oldValue { pillRect = nil } }  // the view measures it again
+    }
+    /// The display that shows the indicator: the one the cursor is on.
+    @Published var indicatorDisplay: CGDirectDisplayID? {
+        didSet { if indicatorDisplay != oldValue { pillRect = nil } }
+    }
+    var showsIndicator: Bool { confirm != nil || (state != .idle && !labelText.isEmpty) }
+
+    /// Move the indicator off `points` if it covers one. Never while it asks
+    /// something: the buttons must not slide away from under the user's hand.
+    func makeWay(for points: [CGPoint], screen: CGRect?) {
+        guard confirm == nil, let pill = pillRect, let screen else { return }
+        // The cloud above the pill hides things too.
+        let zone = CGRect(x: pill.minX, y: pill.minY - 54, width: pill.width, height: pill.height + 54).insetBy(dx: -8, dy: -8)
+        func free(_ p: Place) -> Bool {
+            let r = zone.offsetBy(dx: (p.fraction - place.fraction) * screen.width, dy: 0)
+            return !points.contains(where: r.contains)
+        }
+        if !free(place), let next = Place.allCases.first(where: free) { place = next }
+    }
     public var onStop: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
 
@@ -149,6 +177,7 @@ public final class BuddyModel: ObservableObject {
         let changed = s != state
         state = s
         labelText = text ?? s.word
+        if s == .idle { place = .middle }
         if changed {
             lastStateChange = Self.now
             Announcer.shared.announce("Freefall is \(labelText.isEmpty ? "idle" : labelText)")
@@ -306,6 +335,7 @@ public final class BuddyModel: ObservableObject {
         holdUntil = nil
         previewing = false
         flightRipples = true
+        if let pill = pillRect { makeWay(for: [target], screen: Self.screen(at: CGPoint(x: pill.midX, y: pill.midY))) }
         if Theme.Motion.reduce {
             pose.tip = target
             flight = nil
