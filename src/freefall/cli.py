@@ -2045,6 +2045,11 @@ def cmd_mcp(args):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Redirected Windows output uses a code page that lacks many characters:
+    # print them escaped rather than crash. (A stream is None under pythonw.)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)
