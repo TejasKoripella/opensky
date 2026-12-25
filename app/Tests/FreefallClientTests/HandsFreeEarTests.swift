@@ -3,7 +3,7 @@ import FreefallCore
 import Testing
 @testable import FreefallClient
 
-private final class FakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
+private final class FakeWakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     var answers: [Result<String, Error>] = []
     var calls = 0
     func supportsOnDevice(_ locale: Locale) -> Bool { true }
@@ -36,7 +36,7 @@ private final class FakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     }
 
     @Test func onlyTheWakeWordStartsARequest() async {
-        let r = FakeRecognizer()
+        let r = FakeWakeRecognizer()
         r.answers = [.success("open Notes"), .success("Skydive open Notes"), .success("Skydive"), .success("scroll down"),
                      .success("Skydive stop")]
         let ear = HandsFreeEar(recognizer: r)
@@ -50,7 +50,7 @@ private final class FakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     }
 
     @Test func theWindowClosesWithoutARequest() async {
-        let r = FakeRecognizer()
+        let r = FakeWakeRecognizer()
         r.answers = [.success("Skydive"), .success("open Notes")]
         let ear = HandsFreeEar(recognizer: r)
         var got: [WakeGate.Action] = []
@@ -66,7 +66,7 @@ private final class FakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     }
 
     @Test func noiseIsNotAFailureButABrokenRecognizerIs() async {
-        let r = FakeRecognizer()
+        let r = FakeWakeRecognizer()
         r.answers = Array(repeating: .failure(OnDeviceSpeechError.nothingHeard), count: 6)
         let ear = HandsFreeEar(recognizer: r)
         var broken = 0
@@ -80,7 +80,7 @@ private final class FakeRecognizer: OnDeviceRecognizer, @unchecked Sendable {
     }
 
     @Test func aResetForgetsTheAnswerOnItsWay() async {
-        let r = FakeRecognizer()
+        let r = FakeWakeRecognizer()
         r.answers = [.success("Skydive open Notes")]
         let ear = HandsFreeEar(recognizer: r)
         var got: [WakeGate.Action] = []

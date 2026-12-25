@@ -21,6 +21,7 @@ final class OverlayPanel: NSPanel {
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        canHide = false  // Hide Freefall must not take Stop off the screen during a task
         sharingType = .none
         setFrame(screen.frame, display: false)
     }
@@ -56,12 +57,16 @@ struct PillFrameKey: PreferenceKey {
     }
 }
 
-/// Everything drawn on one screen: ink, trail, ripple, buddy, bubble, pill.
+/// Everything drawn on one screen: ink, trail, ripple, cursor and bubble, and
+/// the indicator at the top.
 struct OverlayRootView: View {
     @ObservedObject var model: BuddyModel
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    let displayID: CGDirectDisplayID
+    /// Height of the menu bar or the notch.
+    let topInset: CGFloat
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
@@ -93,10 +98,10 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                BuddyView(state: model.state, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                    .scaleEffect(pose.scale, anchor: Theme.Buddy.pivot)
+                    .rotationEffect(.degrees(pose.tilt), anchor: Theme.Buddy.pivot)
                     .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                     .opacity(pose.presence)
                     .allowsHitTesting(false)
@@ -110,18 +115,22 @@ struct OverlayRootView: View {
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
-                PillContent(model: model, time: pose.time)
-                    .background(GeometryReader { g in
-                        Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
-                    })
-                    .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+            }
+            if model.visible && model.indicatorDisplay == displayID && model.showsIndicator {
+                StatusIndicator(state: model.state, micLevel: model.micLevel, time: pose.time) {
+                    PillContent(model: model, time: pose.time)
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                        })
+                }
+                .frame(width: 600, height: 120, alignment: .top)
+                .position(x: size.width * model.place.fraction, y: topInset + 6 + 60)
             }
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { r in
+            guard model.indicatorDisplay == displayID else { return }  // another screen has it
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)
@@ -278,7 +287,8 @@ public final class OverlayController {
             let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
             let p = OverlayPanel(screen: screen, displayID: id)
             let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+            let top = max(screen.frame.maxY - screen.visibleFrame.maxY, screen.safeAreaInsets.top)
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size, displayID: id, topInset: top))
             p.contentView = host
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
@@ -290,14 +300,22 @@ public final class OverlayController {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.pose.time)
+        if let on = panels.first(where: { CGDisplayBounds($0.displayID).contains(model.pose.tip) }) ?? panels.first(where: { $0.displayID == model.indicatorDisplay }) ?? panels.first,
+           on.displayID != model.indicatorDisplay {
+            model.indicatorDisplay = on.displayID
+        }
+        let wanted = OwnWindows.takeWanted()
+        if !wanted.isEmpty { model.makeWay(for: wanted, screen: model.indicatorDisplay.map(CGDisplayBounds)) }
         // Clicks pass through except over a pill.
         let pill = model.pillRect?.insetBy(dx: -2, dy: -2)
-        // The pill takes clicks once the pointer reaches it, so drive mode
-        // treats it as a window on top even while the panel lets clicks through.
-        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
         let overPill = pill?.contains(pointer) ?? false
         for p in panels where p.ignoresMouseEvents == overPill {
             p.ignoresMouseEvents = !overPill
         }
+        // The pill takes clicks once the pointer reaches it, so drive mode
+        // treats it as a window on top even while the panel lets clicks
+        // through. Last, so a pill that moved away counts as gone only once
+        // the panel lets clicks through there.
+        OwnWindows.setTakingClicks(pill.map { [$0] } ?? [])
     }
 }

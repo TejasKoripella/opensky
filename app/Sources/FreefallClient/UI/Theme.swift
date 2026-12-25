@@ -13,11 +13,14 @@ public enum Theme {
     }
 
     public enum Palette {
-        public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
-        public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
-        public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
-        public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
+        public static let canopy = dynamic(0x1A7BE6, 0x4BA6FF)
+        public static let canopyHi = dynamic(0x3C97F2, 0x74BEFF)
+        public static let canopyDeep = dynamic(0x1262C4, 0x2B86E8)
+        public static let canopySoft = dynamic(0x1A7BE6, 0x4BA6FF, la: 0.12, da: 0.18)
+        /// Drawings over the user's apps. Orange, so they stand out from a mostly blue
+        /// interface, and because the model is told its drawings are orange (brain/prompt.py).
+        public static let mark = dynamic(0xFF6233, 0xFF7246)
+        public static let sky = dynamic(0x35C3E8, 0x62D6F5)
         public static let hold = dynamic(0xF2A600, 0xFFBB2E)
         public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
         public static let cutaway = dynamic(0xE3365A, 0xFF5577)
@@ -44,9 +47,9 @@ public enum Theme {
         public static func body(for s: BuddyState) -> LinearGradient {
             LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
         }
-        /// Altitude: high (cool) to horizon (warm), for onboarding art.
+        /// Altitude: deep sky down to the bright horizon, for onboarding art.
         public static let altitude = LinearGradient(
-            colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
+            colors: [Color(nsColor: NSColor(hex: 0x74B8F0)), Color(nsColor: NSColor(hex: 0x9CD3F6)), Color(nsColor: NSColor(hex: 0xC4E8FB)), Color(nsColor: NSColor(hex: 0xE6F5FD))],
             startPoint: .top, endPoint: .bottom)
     }
 
@@ -93,6 +96,8 @@ public enum Theme {
         public static let size: CGFloat = 28
         public static let tip = CGPoint(x: 3, y: 3)
         public static let tipToCenter = CGSize(width: 13, height: 13)
+        /// The middle of the cursor in its box: it turns and scales around this.
+        public static let pivot = UnitPoint(x: 11 / 28, y: 11 / 28)
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }
@@ -107,7 +112,6 @@ public enum Theme {
         public static let trailSamples = 12
         public static let trailStep: Double = 0.022
         public static let maxTilt: Double = 40
-        public static let pillGap: CGFloat = 22
     }
 
     public enum Accessibility {

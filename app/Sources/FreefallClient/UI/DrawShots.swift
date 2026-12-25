@@ -110,7 +110,7 @@ public enum DrawShots {
                                  with: .color(Theme.Palette.canopy.opacity(a)))
                     }
                 }
-                BuddyView(state: .working, time: s.time)
+                BuddyView(state: .working)
                     .position(x: tip.x - 3 + 14, y: tip.y - 3 + 14)
             }
         }

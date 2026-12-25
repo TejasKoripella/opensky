@@ -311,7 +311,9 @@ public final class Executor {
             // A release without a point (`release_mouse`) always goes through.
             if targetApp != nil, restrictClicksToTarget, planned.contains(where: { $0.kind == .mouseDown || $0.kind == .scroll || ($0.kind == .mouseUp && $0.x != nil) }) {
                 // HID events land on the frontmost window under the point:
-                // refuse any where that is not the target app's.
+                // refuse any where that is not the target app's. Freefall's own
+                // pill gets out of the way first.
+                OwnWindows.makeWay(for: planned.compactMap { e in e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } } })
                 guard let stack = windowStack() else {
                     return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
                 }

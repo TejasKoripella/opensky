@@ -28,6 +28,36 @@ public enum OwnWindows {
         takingClicks[source] = rects
     }
 
+    private static func pillCovers(_ points: [CGPoint]) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return (takingClicks["pill"] ?? []).contains { r in points.contains(where: r.contains) }
+    }
+
+    /// Points a click is waiting for, until the overlay picks them up.
+    private static var wanted: [CGPoint] = []
+
+    /// The pill sits at the top of the screen, over tabs and address bars.
+    /// When it covers a point about to be clicked, ask the overlay to move it
+    /// and wait briefly. This never lets a click through: the caller still
+    /// checks what is on top, and refuses if the pill did not move in time
+    /// (the main thread may be waiting for this queue).
+    static func makeWay(for points: [CGPoint], timeout: Double = 0.2) {
+        guard !Thread.isMainThread, pillCovers(points) else { return }
+        lock.lock()
+        wanted = points
+        lock.unlock()
+        let deadline = Date().addingTimeInterval(timeout)
+        while pillCovers(points), Date() < deadline { usleep(4000) }
+    }
+
+    static func takeWanted() -> [CGPoint] {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { wanted = [] }
+        return wanted
+    }
+
     public static func snapshot() -> (clickThrough: Set<Int>, takingClicks: [CGRect]) {
         lock.lock()
         defer { lock.unlock() }
