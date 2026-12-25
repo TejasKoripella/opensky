@@ -16,7 +16,7 @@ from starlette.responses import Response
 from pydantic import BaseModel, Field
 
 from ..config import load_config
-from ..server import Session, socket_path
+from ..control_path import socket_path
 
 Mode = Literal["dry-run", "background", "drive", "guide"]
 
@@ -110,6 +110,10 @@ class Bridge:
                 await self.close()
                 return response["value"]
         if not self.local:
+            # Only without a running brain: its memory would stay taken for as
+            # long as the helper runs, and every agent starts a helper.
+            from ..server import Session
+
             self.local = Session(load_config())
         return await self.local.call(op, **args)
 
