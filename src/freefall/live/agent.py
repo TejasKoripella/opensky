@@ -240,7 +240,6 @@ class LiveMetrics:
     tool_call_count: int = 0
     usage: Usage = field(default_factory=Usage)
     decisions: int = 0
-    decision_tokens: int = 0
     interrupts: int = 0
     errors: list[str] = field(default_factory=list)
     speech_events: list[tuple[float, bool]] = field(default_factory=list)
@@ -386,7 +385,6 @@ class LiveAgent:
         # server delivers again, after a reconnect, gets its answer again
         # and never runs a second time.
         self._answered: dict[str, dict] = {}
-        self.repeated_calls = 0
         self.loops: list[asyncio.Task] = []
         self.audio_q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=500)
         self.act_lock = asyncio.Lock()
@@ -538,8 +536,6 @@ class LiveAgent:
             if f.jpeg == prev_jpeg:
                 return (prev, 0.0, None)
             prev_pair = (prev_size, prev_thumb)
-        elif isinstance(prev, Image.Image):
-            prev_pair = _image_thumb(prev)
         else:
             prev_pair = None
         cur_size, cur_thumb = _frame_thumb(f.jpeg)
@@ -588,13 +584,10 @@ class LiveAgent:
                 continue
             send, note = f, ""
             if self.backend.prefers_crops and prev is not None and frac < self.crop_below:
-                if isinstance(state, Image.Image):
-                    send, note = self._crop(f, state, box)
-                else:
-                    send, note = await asyncio.to_thread(self._crop_frame, f, box)
-                    if self.frame_held(f):  # a hold can start while cropping off-thread
-                        self.metrics.frames_skipped += 1
-                        continue
+                send, note = await asyncio.to_thread(self._crop_frame, f, box)
+                if self.frame_held(f):  # a hold can start while cropping off-thread
+                    self.metrics.frames_skipped += 1
+                    continue
                 self.metrics.crops_sent += 1
             if await self.backend.send_frame(send, note):
                 self.metrics.frames_sent += 1
@@ -641,7 +634,6 @@ class LiveAgent:
             if ev.call_id and (ev.call_id in self._tool_tasks or ev.call_id in self._answered):
                 # The same call again (a reconnect that resends it): never a
                 # second click. A running call answers when it finishes.
-                self.repeated_calls += 1
                 self._trace({"t": round(s.clock.now(), 3), "repeated_call": ev.name})
                 if ev.call_id in self._answered:
                     self._reply_soon(ev, self._answered[ev.call_id])

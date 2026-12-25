@@ -51,11 +51,11 @@ def folder() -> Path:
     return Path(sys.prefix) / "gpu-speech"
 
 
-def ready(where: Path | None = None) -> bool:
+def ready() -> bool:
     """Whether setup finished the graphics card parts, for the ONNX Runtime
     version this Freefall uses. An older set is ignored until setup runs again."""
     try:
-        made_for = ((where or folder()) / READY).read_text("utf-8").splitlines()[0]
+        made_for = (folder() / READY).read_text("utf-8").splitlines()[0]
         return made_for == importlib.metadata.version("onnxruntime")
     except (OSError, IndexError, UnicodeDecodeError, importlib.metadata.PackageNotFoundError):
         return False

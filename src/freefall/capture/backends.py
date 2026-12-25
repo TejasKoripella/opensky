@@ -198,12 +198,6 @@ def _open_duplication(x: int, y: int, w: int, h: int):
     return Duplication(x, y, w, h)
 
 
-def _displays() -> list[DisplayGeometry]:
-    from .displays import list_displays
-
-    return list_displays()
-
-
 class DXGIBackend:
     """Desktop Duplication, with mss for everything it cannot do right now.
 
@@ -217,10 +211,10 @@ class DXGIBackend:
 
     WAIT_S, LONGEST_WAIT_S = 1.0, 10.0
 
-    def __init__(self, open_screen=_open_duplication, fallback=None, displays=_displays, clock=time.monotonic):
+    def __init__(self, open_screen=_open_duplication, fallback=None, clock=time.monotonic):
         self.name = "dxgi"  # "mss" while that serves: it goes into each frame's meta
         self.fallback = fallback or MSSBackend()
-        self._open, self._displays, self._clock = open_screen, displays, clock
+        self._open, self._clock = open_screen, clock
         self._lock = threading.Lock()  # the capture thread, and whoever asks for a region
         self._screen = None
         self._area: tuple[int, int, int, int] | None = None  # of the open display: x, y, w, h
@@ -300,33 +294,6 @@ class DXGIBackend:
         forget = getattr(self.fallback, "forget", None)
         if forget is not None:
             forget()
-
-    def grab_region(self, x: int, y: int, w: int, h: int) -> Image.Image:
-        """Part of the desktop as it is now, in desktop pixels, at full size."""
-        x, y, w, h = int(x), int(y), int(w), int(h)
-        with self._lock:
-            area = self._area_of(x, y, w, h)
-            if area is not None and (screen := self._look(area)) is not None and self._has_frame:
-                try:
-                    return screen.read(x - area[0], y - area[1], w, h)
-                except Exception:
-                    self._failed()
-            return self.fallback.grab_region(x, y, w, h)
-
-    def _area_of(self, x: int, y: int, w: int, h: int) -> tuple[int, int, int, int] | None:
-        """The display that holds all of the region. While one is captured, only
-        that one: opening another would close it."""
-        if self._area is not None:
-            areas = [self._area]
-        else:
-            try:
-                areas = [(int(d.x), int(d.y), int(d.width_pt), int(d.height_pt)) for d in self._displays()]
-            except Exception:
-                return None
-        for a in areas:
-            if w > 0 and h > 0 and a[0] <= x and a[1] <= y and x + w <= a[0] + a[2] and y + h <= a[1] + a[3]:
-                return a
-        return None
 
 
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):

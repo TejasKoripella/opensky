@@ -81,7 +81,6 @@ class VoicePipeline:
     min_words_for_intent: int = 4
     # Transcribe the final in the VAD's hangover pause (audio/early.py).
     early: bool = False
-    events: list[VoiceEvent] = field(default_factory=list)
     # Reasons of the final transcriptions that failed (stt_failure_reason).
     stt_failures: list[str] = field(default_factory=list)
     had_final_decision_failure: bool = field(default=False, init=False)
@@ -113,8 +112,7 @@ class VoicePipeline:
         if asyncio.iscoroutine(r):
             await r
 
-    async def run(self, chunks: AsyncIterator[tuple[bytes, int]]) -> list[VoiceEvent]:
-        start = time.monotonic()
+    async def run(self, chunks: AsyncIterator[tuple[bytes, int]]) -> None:
         vad: EnergyVAD | None = None
         last_partial = 0.0
         self.had_final_decision_failure = False
@@ -126,23 +124,18 @@ class VoicePipeline:
 
         async def partial(pcm: bytes, rate: int) -> None:
             nonlocal pending_fired
-            t0 = time.perf_counter()
             try:
                 text = clean_transcript(await self.stt.transcribe(pcm, rate))
             except Exception:
                 return
             if not accept_partials:
                 return
-            stt_ms = (time.perf_counter() - t0) * 1000
-            ev = VoiceEvent("partial", text, time.monotonic() - start, stt_ms=stt_ms)
-            self.events.append(ev)
             if self._fired or len(text.split()) < self.min_words_for_intent:
                 return
-            p, dms = await self._addressed(text, partial=True)
+            p, _ = await self._addressed(text, partial=True)
             if accept_partials and p is not None and p >= self.act_threshold and not self._fired:
                 self._fired = True
                 pending_fired = True
-                self.events.append(VoiceEvent("intent", text, time.monotonic() - start, p, stt_ms, dms))
                 await self._emit(self.on_intent, text)
 
         async def finish_utterance(pcm: bytes, rate: int) -> None:
@@ -159,7 +152,7 @@ class VoicePipeline:
                     await asyncio.gather(pending, return_exceptions=True)
                 pending = None
             current, early = early, None
-            await self._final(pcm, rate, start, current)
+            await self._final(pcm, rate, current)
             self._fired = False
 
         try:
@@ -205,7 +198,6 @@ class VoicePipeline:
                     await finish_utterance(ev.pcm, rate)
             if pending is not None:
                 await pending
-            return self.events
         finally:
             accept_partials = False
             if pending is not None:
@@ -214,8 +206,7 @@ class VoicePipeline:
             if early is not None:
                 early.cancel()
 
-    async def _final(self, pcm: bytes, rate: int, start: float, early: EarlyTranscriber | None = None) -> None:
-        t0 = time.perf_counter()
+    async def _final(self, pcm: bytes, rate: int, early: EarlyTranscriber | None = None) -> None:
         try:
             text = await early.take() if early is not None else None
             if text is None:
@@ -224,20 +215,16 @@ class VoicePipeline:
         except Exception as exc:
             reason = stt_failure_reason(exc)
             self.stt_failures.append(reason)
-            self.events.append(VoiceEvent("stt_error", reason, time.monotonic() - start))
             return
-        stt_ms = (time.perf_counter() - t0) * 1000
         if not text:
             return
         fired = self._fired
-        p, dms = (1.0, 0.0) if fired else await self._addressed(text)
+        p, _ = (1.0, 0.0) if fired else await self._addressed(text)
         # p is None only when a configured decider failed or gave no answer:
         # fail closed, so speech nobody judged as addressed never starts a task.
         if p is None:
             self.had_final_decision_failure = True
-        kind = "final" if (p is not None and p >= 0.5) else "ignored"
-        self.events.append(VoiceEvent(kind, text, time.monotonic() - start, p, stt_ms, dms))
-        if kind == "final":
+        if p is not None and p >= 0.5:
             if not self._fired:
                 self._fired = True
                 await self._emit(self.on_intent, text)
