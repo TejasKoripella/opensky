@@ -97,9 +97,9 @@ class TaskStore:
     def activate(self, task_id: int) -> Task | None:
         if self.get(task_id) is None:
             return None
-        self._deactivate()
-        self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
-        self.db.commit()
+        with self.db:  # one transaction: both changes, or neither
+            self._deactivate()
+            self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
         self.log("task_activate", "", task_id)
         return self.get(task_id)
 
