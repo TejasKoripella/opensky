@@ -157,32 +157,33 @@ struct RecipientsConfigReadTests {
     }
 
     @Test func setLiveUsesFreshKeyPresenceEvenWhenNegativeCacheIsWarm() {
-        let (state, _) = makeState(provider: "Local", model: "qwen2.5vl:7b")
+        let (state, _) = makeState(provider: "Gemini", model: "gemini-3.5-flash-lite")
         state.brainReportsDecider = "local"
-        state.liveProvider = "openai"
+        state.liveProvider = "gemini"
         var now = Date(timeIntervalSince1970: 2_000)
         var openAISaved = false
         var disclosed = false
         let cache = KeyPresence(ttl: 5, now: { now }, lookup: { account in
-            account == "OPENAI_API_KEY" && openAISaved
+            if account == "GEMINI_API_KEY" { return true }
+            return account == "OPENAI_API_KEY" && openAISaved
         })
         state.keyIsSaved = { cache.has($0) }
         state.clearKeyPresence = { cache.clear() }
         state.showDisclosure = { disclosed = true }
 
-        // Prime negative cache and accept disclosure with empty recipients (Local only).
-        #expect(state.recipients(includeLive: false).isEmpty)
+        // Prime negative cache for OPENAI_API_KEY and accept disclosure covering Google.
+        #expect(state.recipients(includeLive: false) == ["Google"])
         state.acceptDisclosure()
         #expect(state.disclosureAccepted)
 
         // External tool adds OPENAI_API_KEY while negative cache is still warm (<5s).
-        // Simulate external brain (`status == .connected`, `!brainIsRunning()`) so setLive
-        // reaches the consent guard directly without the own-brain key precheck.
+        // With cached lookup, Live recipients would still be ["Google"] (already covered by consent).
         openAISaved = true
         now = now.addingTimeInterval(1)
         state.status = .connected
-        #expect(state.recipients(includeLive: false).isEmpty)
+        #expect(state.recipients(includeLive: true) == ["Google"])
 
+        // setLive(true) must use freshKey: true, detect OpenAI, and require disclosure.
         state.setLive(true)
         #expect(!state.live)
         #expect(state.wantsLive)
