@@ -1,5 +1,6 @@
 """Mouse moves and keys while no task runs must not wake the engine."""
 
+import asyncio
 import time
 import unittest
 from types import SimpleNamespace
@@ -68,6 +69,19 @@ class IdleInputTests(unittest.TestCase):
         self.engine._task_over()
         self.engine._user_input("mouse_move", None, 1.0)
         self.assertIsNone(self.engine.brain)
+        self.assertEqual(self.loop.calls, [])
+
+    def test_outside_setup_failure_clears_task_gate(self):
+        def boom(_killswitch):
+            raise RuntimeError("no provider")
+
+        self.engine._make_brain = boom
+        with self.assertRaisesRegex(RuntimeError, "no provider"):
+            asyncio.run(self.engine._outside(["wait 1"]))
+        self.assertFalse(self.engine._task_on)
+        self.assertIsNone(self.engine.brain)
+        for _ in range(100):
+            self.engine._user_input("mouse_move", None, 1.0)
         self.assertEqual(self.loop.calls, [])
 
     def test_esc_twice_does_not_go_this_way(self):

@@ -1218,8 +1218,8 @@ class Engine:
         if self.busy:
             raise ValueError("busy, stop the active task first")
         started, why, did = self._begin(), "", []
-        self.brain = b = self._make_brain(self.killswitch)
         try:
+            self.brain = b = self._make_brain(self.killswitch)
             self.tell("task", text="Steps from another agent")
             self.tell("state", state="working")
             if not await self._fresh_frame():
