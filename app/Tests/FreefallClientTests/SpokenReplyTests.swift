@@ -10,19 +10,43 @@ import Testing
 @Suite struct SpokenReplyTests {
     static let reply = "I typed hello"
 
-    /// Renders `u` and returns (frames, sample rate, peak 0...1).
-    static func render(_ u: AVSpeechUtterance, to path: String?) async -> (frames: Int, rate: Double, peak: Float) {
+    /// Renders `u` and returns (frames, sample rate, peak 0...1), or nil when
+    /// the voice has not finished after `limit` seconds.
+    @MainActor
+    static func render(_ u: AVSpeechUtterance, to path: String?, limit: Double = 20) async -> (frames: Int, rate: Double, peak: Float)? {
+        let r = Renderer()
+        r.synth.delegate = r
+        r.synth.write(u) { buffer in r.take(buffer, path: path) }
+        let deadline = Date().addingTimeInterval(limit)
+        while !r.finished, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        guard r.finished else {
+            r.synth.stopSpeaking(at: .immediate)
+            return nil
+        }
+        return (r.frames, r.rate, r.peak)
+    }
+
+    /// Collects one rendering, and keeps the synthesizer alive until it ends.
+    /// An empty buffer used to mark the end. macOS 27 sends every buffer and
+    /// then `didFinish`, but never the empty one, so either ends it.
+    final class Renderer: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
         let synth = AVSpeechSynthesizer()
-        var frames = 0, rate = 0.0
-        var peak: Float = 0
-        var file: AVAudioFile?
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            var finished = false
-            synth.write(u) { buffer in
-                guard !finished else { return }
+        private let lock = NSLock()
+        private var done = false
+        private(set) var frames = 0, rate = 0.0
+        private(set) var peak: Float = 0
+        private var file: AVAudioFile?
+        var finished: Bool { lock.withLock { done } }
+
+        func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+            lock.withLock { done = true }
+        }
+
+        func take(_ buffer: AVAudioBuffer, path: String?) {
+            lock.withLock {
+                guard !done else { return }
                 guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else {
-                    finished = true  // an empty buffer marks the end
-                    done.resume()
+                    done = true
                     return
                 }
                 frames += Int(pcm.frameLength)
@@ -41,7 +65,6 @@ import Testing
                 }
             }
         }
-        return (frames, rate, peak)
     }
 
     @Test func onDeviceVoiceRendersTheReply() async throws {
@@ -50,7 +73,7 @@ import Testing
         let u = try #require(speech.utterance("  \(Self.reply)\n"))
         #expect(u.speechString == Self.reply)
         let out = ProcessInfo.processInfo.environment["FREEFALL_REPLY_WAV"]
-        let r = await Self.render(u, to: out)
+        let r = try #require(await Self.render(u, to: out), "the voice did not finish")
         #expect(r.rate > 0)
         let seconds = Double(r.frames) / r.rate
         // Three words at normal speed: well under a second is silence or a
