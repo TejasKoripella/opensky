@@ -16,6 +16,8 @@ public final class BuddyModel: ObservableObject {
         public var trail: [TrailDot] = []
         public var shake: CGFloat = 0
         public var time: Double = 0
+        /// 0 hidden, 1 shown: the cursor fades away while it has nothing to do.
+        public var presence: Double = 1
     }
 
     public struct TrailDot: Equatable, Identifiable {
@@ -103,7 +105,18 @@ public final class BuddyModel: ObservableObject {
         didSet {}
     }
 
+    /// Off in the app: the companion is a second cursor of its own. It moves
+    /// only to act, stays where it last acted, and fades out when idle.
+    /// On: it rides next to the user's pointer.
     public var followPointer = true
+    /// How long the separate cursor stays up with nothing left to do.
+    static let lingerSeconds = 2.5
+    static let presenceFade = 0.25
+    var lastActive = -Double.infinity
+    /// It has flown somewhere, so where it is means something.
+    var hasActed = false
+    /// Where a preview flight started, to go back to when it is dropped.
+    var previewHome: CGPoint?
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
@@ -255,7 +268,9 @@ public final class BuddyModel: ObservableObject {
     /// feedback only. No ripple on landing; the line itself, if it comes,
     /// flies again with the normal `fly(to:)`.
     public func preview(to target: CGPoint) {
+        let home = pose.tip
         fly(to: target)
+        previewHome = home
         flightRipples = false
         previewing = true
     }
@@ -267,7 +282,9 @@ public final class BuddyModel: ObservableObject {
         guard previewing else { return }
         previewing = false
         holdUntil = nil
-        let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+        let home = followPointer
+            ? CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
+            : previewHome ?? pose.tip
         var p = pose
         p.trail = []
         p.tilt = 0
@@ -285,6 +302,7 @@ public final class BuddyModel: ObservableObject {
     /// Fly the tip to a global point; `then` runs 50 ms after landing (the click).
     public func fly(to target: CGPoint, then: (() -> Void)? = nil) {
         let t = Self.now
+        hasActed = true
         holdUntil = nil
         previewing = false
         flightRipples = true
@@ -322,6 +340,41 @@ public final class BuddyModel: ObservableObject {
     }
 
     public func clickRipple(at p: CGPoint) { ripple = (p, Self.now) }
+
+    // MARK: - The separate cursor
+
+    /// Something to show: a task, a question, a bubble or a movement.
+    var active: Bool {
+        // What the user said stays up without a time limit: it does not count.
+        state != .idle || confirm != nil || bubble?.style == .say || flight != nil || tracePath != nil || holdUntil != nil
+    }
+
+    /// Where the separate cursor comes up: where it last acted if that is on
+    /// the screen in use, else low in the middle of that screen.
+    static func parking(tip: CGPoint, hasActed: Bool, screen: CGRect?) -> CGPoint {
+        guard let screen else { return tip }
+        if hasActed && screen.contains(tip) { return tip }
+        return CGPoint(x: screen.midX, y: screen.minY + screen.height * 0.75)
+    }
+
+    static func screen(at p: CGPoint) -> CGRect? {
+        Displays.containing(p).map { CGRect(x: $0.x, y: $0.y, width: $0.widthPt, height: $0.heightPt) }
+    }
+
+    /// Fade in while there is something to show, out after `lingerSeconds`.
+    func stepPresence(_ p: inout Pose, pointer: CGPoint, now t: Double, dt: Double) {
+        guard !followPointer else { p.presence = 1; return }
+        if active {
+            if p.presence <= 0, flight == nil, tracePath == nil {
+                p.tip = Self.parking(tip: p.tip, hasActed: hasActed, screen: Self.screen(at: pointer))
+            }
+            lastActive = t
+        }
+        let shown = t - lastActive < Self.lingerSeconds
+        let change = Theme.Motion.reduce ? 1 : dt / Self.presenceFade
+        p.presence = shown ? min(1, p.presence + change) : max(0, p.presence - change)
+        if p.presence <= 0, bubble != nil { bubble = nil }  // it goes with the cursor
+    }
 
     // MARK: - Frame step
 
@@ -391,6 +444,7 @@ public final class BuddyModel: ObservableObject {
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
         if let b = burstStart, t - b > 0.7 { burstStart = nil }
+        stepPresence(&p, pointer: pointer, now: t, dt: dt)
         pose = p
     }
 }

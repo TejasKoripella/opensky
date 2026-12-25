@@ -129,6 +129,31 @@ public struct CompanionNotice: Equatable, Sendable {
 
     // MARK: - Live
 
+    // MARK: - Hands-free
+
+    public static let handsFreeNoLanguage = CompanionNotice(
+        short: "Hands-free needs on-device speech",
+        full: "Hands-free turns speech into text with macOS on this Mac, and macOS cannot do that yet in your language. "
+            + "Turn on Dictation in System Settings > Keyboard, or pick another language in Settings > Voice.")
+    public static let handsFreeNotAllowed = CompanionNotice(
+        short: "Hands-free needs Speech Recognition",
+        full: "Allow Freefall in System Settings > Privacy & Security > Speech Recognition, then turn Hands-free on again.")
+    public static func handsFreeStopped(_ why: String) -> CompanionNotice {
+        CompanionNotice(short: "Hands-free is off", full: "Hands-free stopped listening: " + why)
+    }
+
+    /// Live needs a key of its own: a ChatGPT plan does not cover it.
+    public static let liveNeedsKey = CompanionNotice(
+        short: "Live needs an API key",
+        full: "Live streams your voice and screen to a realtime model, and a ChatGPT plan does not cover that. "
+            + "Save a Gemini or OpenAI API key in Settings > Models, then turn Live on. The company may charge for it. "
+            + "Holding the talk keys works without a key.")
+
+    /// Live did not start, or the connection to its model ended.
+    public static func liveEnded(_ why: String) -> CompanionNotice {
+        CompanionNotice(short: "Live stopped", full: "Live stopped: " + why)
+    }
+
     /// Live was refused because the voice stays on this Mac. Names what keeps
     /// Live off: the speech `model` picked, the "Voice stays on this Mac"
     /// switch (`whisperServer`), or, with neither set in the app, the

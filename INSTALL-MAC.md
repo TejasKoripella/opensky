@@ -38,6 +38,10 @@ Hold **Control + Space**, say *open Notes and make a new note*, and let go. If F
 
 While you still talk, your words so far and a picture of the screen go to the model, so the first step is ready when you let go. To turn that off, set `guess_first = false` (see Settings below).
 
+**Hands-free:** turn it on in the panel, then say "Skydive, open Notes". Or say "Skydive", wait for the sound, and ask. "Skydive, stop" stops it. It works with your ChatGPT plan. The microphone stays open while it is on, but your Mac does the listening and sends only your request, as text. Anyone in the room can use it, so turn it off when you do not need it.
+
+**Live** (talk while it watches) is separate: it needs a Gemini or OpenAI API key, saved in Settings > Models. A ChatGPT plan does not cover it, and the company may charge for it. It sends your voice to that company, and asks you first.
+
 Stay away from email, banking and anything you cannot undo until you trust it.
 
 ## Use Gemini 4 Hydrogen instead

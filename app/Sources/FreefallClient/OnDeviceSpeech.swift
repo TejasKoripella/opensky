@@ -64,7 +64,9 @@ public enum OnDeviceSpeechError: Error, Equatable {
 /// The real recognizer. Tests use a fake: nothing here touches the microphone,
 /// and recognition only runs on audio push to talk already recorded.
 public final class AppleOnDeviceSpeech: OnDeviceRecognizer {
-    public init() {}
+    /// Names to expect, such as the wake word.
+    let hints: [String]
+    public init(hints: [String] = []) { self.hints = hints }
 
     public func supportsOnDevice(_ locale: Locale) -> Bool {
         SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition ?? false
@@ -109,6 +111,7 @@ public final class AppleOnDeviceSpeech: OnDeviceRecognizer {
         }
         guard let buffer = Self.buffer(pcm) else { throw OnDeviceSpeechError.noAudio }
         let request = Self.request()
+        request.contextualStrings = hints
         request.append(buffer)
         request.endAudio()
         let once = Once()

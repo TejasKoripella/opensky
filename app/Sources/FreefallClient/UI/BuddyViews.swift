@@ -20,6 +20,23 @@ public struct DropShape: Shape {
     }
 }
 
+/// Freefall's own cursor: an arrow in a 28 pt box with its tip at (3, 3),
+/// which is the hotspot. Orange with a white edge, so it is never mistaken
+/// for the user's pointer.
+public struct CursorShape: Shape {
+    public init() {}
+    public func path(in rect: CGRect) -> Path {
+        let k = rect.width / 28
+        let points: [(CGFloat, CGFloat)] = [
+            (3, 3), (3, 21.5), (7.6, 17.4), (10.6, 24), (13.9, 22.5), (11, 16.2), (17.2, 15.9),
+        ]
+        var path = Path()
+        path.addLines(points.map { CGPoint(x: rect.minX + $0.0 * k, y: rect.minY + $0.1 * k) })
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// Inner glyph: pause bars, check or "!".
 struct BuddyGlyph: View {
     let state: BuddyState
@@ -40,7 +57,10 @@ struct BuddyGlyph: View {
             }
         }
         .foregroundStyle(.white)
-        .position(x: 16, y: 16)
+        .frame(width: 14, height: 14)
+        .background(Circle().fill(Theme.Gradient.body(for: state)).opacity(state.hasBadge ? 1 : 0))
+        .overlay(Circle().stroke(.white, lineWidth: 1.2).opacity(state.hasBadge ? 1 : 0))
+        .position(x: 20, y: 20)
         .transition(.scale.combined(with: .opacity))
     }
 }
@@ -79,13 +99,13 @@ public struct BuddyView: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
                     .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
+                    .position(x: 10, y: 13)
                 if !reduce {
                     Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
                         .frame(width: 22, height: 22)
                         .scaleEffect(1.3 + lv * 1.3)
                         .opacity(0.22)
-                        .position(x: 16, y: 16)
+                        .position(x: 10, y: 13)
                 }
             }
             if let b = burst, b < 0.6 {
@@ -93,20 +113,18 @@ public struct BuddyView: View {
                     .frame(width: 22, height: 22)
                     .scaleEffect(0.6 + 1.6 * (b / 0.6))
                     .opacity(0.5 * (1 - b / 0.6))
-                    .position(x: 16, y: 16)
+                    .position(x: 10, y: 13)
             }
             // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
+            CursorShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
+            CursorShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
             if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
+                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(CursorShape())
             }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
             if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
+                CursorShape().stroke(Theme.Palette.ink.opacity(0.6), style: StrokeStyle(lineWidth: 2.8, lineJoin: .round))
             }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            CursorShape().stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
@@ -120,6 +138,8 @@ public struct BuddyView: View {
 }
 
 extension BuddyState {
+    /// States with a mark on the cursor.
+    var hasBadge: Bool { self == .paused || self == .waiting || self == .error || self == .done }
     var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
 }
 
