@@ -69,11 +69,11 @@ class Talk:
             self._early = None
         self.engine.tell("state", state="listening")
         loop = asyncio.get_running_loop()
-        self._listening = loop.create_task(self._listen())
+        self._listening = loop.create_task(self._listen(self._audio, self._early))
         if self._early is not None and self.cfg.guess_first:
             self._following = loop.create_task(self._follow())
 
-    async def _listen(self) -> None:
+    async def _listen(self, audio: bytearray, early: EarlyTranscriber | None) -> None:
         if self.mic is None:
             from ..audio import mic_chunks
 
@@ -82,10 +82,10 @@ class Talk:
             chunks = self.mic()
         try:
             async for chunk, _ in chunks:
-                self._audio.extend(chunk)
-                if self._early is not None:
-                    self._early.feed(chunk, self._audio)
-                if len(self._audio) > RATE * 2 * MAX_S:
+                audio.extend(chunk)
+                if early is not None:
+                    early.feed(chunk, audio)
+                if len(audio) > RATE * 2 * MAX_S:
                     return
         finally:
             await chunks.aclose()
@@ -130,13 +130,16 @@ class Talk:
         if task is None:
             return
         self.engine.let_go()
-        if not self.cfg.guess_first or self._early is None or self._early.quiet_s < PAUSE_S:
+        # This recording's own: a new press() during the waits below starts others.
+        audio, early = self._audio, self._early
+        if not self.cfg.guess_first or early is None or early.quiet_s < PAUSE_S:
             await asyncio.sleep(TAIL_S)
         failed = task.exception() if task.done() and not task.cancelled() else None
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        eng, early, pcm = self.engine, self._early, bytes(self._audio)
-        self._early, self._audio = None, bytearray()
+        eng, pcm = self.engine, bytes(audio)
+        if self._audio is audio:
+            self._early, self._audio = None, bytearray()
         text = ""
         try:
             if failed is not None:
