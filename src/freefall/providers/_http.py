@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import socket
 import time
 from typing import Any, AsyncIterator
@@ -34,23 +35,25 @@ def timeout_for(url: str) -> httpx.Timeout:
 
 # How long an unused connection is kept for the next call: long enough for the
 # steps of a task, and not longer, as one that died without a sign costs the
-# next call its whole read timeout. Only for streamed replies: a call on a
-# connection the server is just closing fails, and the brain plans that turn
-# again. Speech-to-text has no second try, so other calls keep httpx's 5 s.
+# next call its whole read timeout.
 KEEPALIVE_S = 20.0
-SHORT_KEEPALIVE_S = 5.0
+LIMITS = httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEPALIVE_S)
+# A call on a connection the server is just closing fails. The brain plans such
+# a turn again, but speech-to-text has no second try: calls that are not
+# streamed start on a new connection after this long without a call.
+FRESH_AFTER_S = 5.0
 # How long to wait for the end of a reply's body after its last event.
 DRAIN_S = 0.25
 SLEPT_S = 5.0
 
 USER_AGENT = "freefall/0.1"
 
-# (base URL, idle seconds) -> (event loop, pooled client). An httpx.AsyncClient belongs to
+# base URL -> (event loop, pooled client). An httpx.AsyncClient belongs to
 # the loop that first used it (its pool holds loop-owned sockets and locks),
 # so a client from a finished loop must never be handed to the next one: the
-# CLI runs several asyncio.run() blocks in one process. The last field is
-# _network() at the client's last use.
-_clients: dict[tuple[str, float], tuple[asyncio.AbstractEventLoop, httpx.AsyncClient, tuple[str, float]]] = {}
+# CLI runs several asyncio.run() blocks in one process. The last two fields
+# are _network() and time.monotonic() at the client's last use.
+_clients: dict[str, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient, tuple[str, float], float]] = {}
 
 
 def _network() -> tuple[str, float]:
@@ -77,25 +80,31 @@ def _origin(url: str) -> str:
     return f"{target.scheme}://{target.netloc.decode('ascii')}"
 
 
-def client(base_url: str = "", idle_s: float = SHORT_KEEPALIVE_S) -> httpx.AsyncClient:
-    """One pooled client per base URL, idle time and event loop so TLS sessions are reused."""
+def client(base_url: str = "", max_idle_s: float = FRESH_AFTER_S) -> httpx.AsyncClient:
+    """One pooled client per base URL and event loop so TLS sessions are reused.
+    One not used for `max_idle_s` is replaced; the next calls share the new one."""
     loop = asyncio.get_running_loop()
-    key = (base_url, idle_s)
-    entry = _clients.get(key)
-    network = _network()
-    # After a move the old client is dropped, not closed: a reply may still be
+    entry = _clients.get(base_url)
+    network, now = _network(), time.monotonic()
+    # The old client is dropped, not closed: a reply may still be
     # streaming on it.
-    if entry is None or entry[0] is not loop or entry[1].is_closed or _moved(entry[2], network):
+    if (
+        entry is None
+        or entry[0] is not loop
+        or entry[1].is_closed
+        or _moved(entry[2], network)
+        or now - entry[3] > max_idle_s
+    ):
         # Match doctor: a local model should not require NO_PROXY to be reachable.
         c = httpx.AsyncClient(
             timeout=timeout_for(base_url),
             headers={"user-agent": USER_AGENT},
-            limits=httpx.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=idle_s),
+            limits=LIMITS,
             trust_env=not _is_loopback(httpx.URL(base_url).host),
         )
     else:
         c = entry[1]
-    _clients[key] = (loop, c, network)
+    _clients[base_url] = (loop, c, network, now)
     return c
 
 
@@ -191,7 +200,7 @@ async def sse_json(
     """POST `payload` and yield each SSE `data:` JSON object as it arrives.
     An event of type `last` ends the reply.
     `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
-    c = client(base_url or _origin(url), KEEPALIVE_S)
+    c = client(base_url or _origin(url), math.inf)
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
         if timing:
             timing.mark_headers()
