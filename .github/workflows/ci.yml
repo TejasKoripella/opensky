@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python (lint & tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]"
+
+      - name: Ruff lint
+        run: uvx ruff check .
+
+      - name: Pytest
+        run: .venv/bin/python -m pytest -p no:cacheprovider
+
+  swift:
+    name: Swift (macOS tests)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check no bare @State
+        run: |
+          if grep -rnE '@(SwiftUI\.)?State([^A-Za-z0-9_]|$)' app/Sources app/Tests | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'; then
+            echo "bare @State found: use @ViewState instead (#386)"
+            exit 1
+          fi
+
+      - name: Swift tests
+        run: app/scripts/test.sh
