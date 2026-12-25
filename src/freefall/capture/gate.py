@@ -47,14 +47,6 @@ def diff_score(a: Image.Image | None, b: Image.Image) -> float:
     return float(ImageStat.Stat(ImageChops.difference(a, b)).mean[0])
 
 
-def peak_score(a: Image.Image | None, b: Image.Image) -> float:
-    """The most changed spot of two gray thumbnails, 0..255. A button that
-    comes or goes on a large screen moves the mean by almost nothing."""
-    if a is None:
-        return 255.0
-    return float(ImageChops.difference(a, b).getextrema()[1])
-
-
 def _small(jpeg: bytes) -> Image.Image:
     """An eighth of the size, in gray, straight from the JPEG's own blocks."""
     im = Image.open(io.BytesIO(jpeg))

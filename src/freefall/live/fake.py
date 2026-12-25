@@ -40,7 +40,6 @@ class FakeLiveBackend:
         self.think_s = think_s
         self.q: asyncio.Queue[LiveEvent] = asyncio.Queue()
         self.frames_sent = 0
-        self.reconnects = 0
         self.results: list[tuple[str, dict]] = []
         self.system = ""
         self.tools: list[str] = []

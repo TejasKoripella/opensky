@@ -93,7 +93,6 @@ class EarlyTranscriber:
     stats: EarlyStats = field(default_factory=EarlyStats)
     _heard: bool = False
     _silent: int = 0  # samples of quiet since the last voiced window
-    _snap_len: int | None = None  # bytes of the recording the running transcription covers
     _valid: bool = False  # only quiet audio arrived after the snapshot
     _task: asyncio.Task | None = None
     _rest: bytes = b""  # an incomplete window carried to the next chunk
@@ -135,7 +134,7 @@ class EarlyTranscriber:
             if level == "voice":
                 self._heard = True
             self._silent = 0
-            if self._snap_len is not None and self._valid:
+            if self._valid:
                 # They went on talking, maybe softly: the early transcript is
                 # incomplete.
                 self._valid = False
@@ -153,7 +152,6 @@ class EarlyTranscriber:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return  # no event loop: the caller transcribes at the end as before
-        self._snap_len = len(pcm)
         self._valid = True
         self.stats.started += 1
         self._task = loop.create_task(self.stt.transcribe(pcm, self.rate))
@@ -164,7 +162,7 @@ class EarlyTranscriber:
         None also when the early run failed: the caller then transcribes the
         whole recording, which reports any error the usual way."""
         task, valid = self._task, self._valid
-        self._task, self._valid, self._snap_len = None, False, None
+        self._task, self._valid = None, False
         if task is None:
             return None
         if not valid:
@@ -195,4 +193,4 @@ class EarlyTranscriber:
                     task.exception()  # retrieved: no "never retrieved" warning for a failed run
             else:
                 task.cancel()
-        self._task, self._valid, self._snap_len = None, False, None
+        self._task, self._valid = None, False

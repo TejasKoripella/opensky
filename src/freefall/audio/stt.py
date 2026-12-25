@@ -24,7 +24,6 @@ import io
 import ipaddress
 import math
 import re
-import time
 import wave
 from typing import Protocol
 
@@ -139,8 +138,6 @@ class OpenAITranscription:
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
-        self.last_ms = 0.0
-        self.last_request: dict[str, str] = {}  # form fields of the last call (tests, logs); never the key
 
     def form(self) -> dict[str, str]:
         data = {"model": self.model, "response_format": "json"}
@@ -155,9 +152,7 @@ class OpenAITranscription:
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         if self.key_missing:
             raise MissingSTTKey(self.name)
-        t0 = time.perf_counter()
         data = self.form()
-        self.last_request = data
         resp = await client(self.base_url).post(
             f"{self.base_url}/audio/transcriptions",
             headers={"authorization": f"Bearer {self._key}"} if self._key else {},
@@ -165,7 +160,6 @@ class OpenAITranscription:
             files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
             timeout=httpx.Timeout(30.0),
         )
-        self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         return (_reply(resp).get("text") or "").strip()
@@ -190,7 +184,6 @@ class GeminiTranscription:
         # latency, bills thinking tokens as output, and can exhaust maxOutputTokens.
         self.thinking = default_thinking(self.model)
         self._thinking_rejected = False
-        self.last_ms = 0.0
 
     @property
     def prompt(self) -> str:
@@ -232,7 +225,6 @@ class GeminiTranscription:
         url = f"{self.base_url}/models/{self.model}:generateContent"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         timeout = httpx.Timeout(30.0)
-        t0 = time.perf_counter()
         resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
         retried = False
         if (
@@ -243,7 +235,6 @@ class GeminiTranscription:
             payload["generationConfig"]["maxOutputTokens"] = self._MAX_OUTPUT_TOKENS
             retried = True
             resp = await client(self.base_url).post(url, headers=headers, json=payload, timeout=timeout)
-        self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         data = _reply(resp)
@@ -310,9 +301,7 @@ class LocalWhisper(OpenAITranscription):
     async def transcribe(self, pcm: bytes, rate: int) -> str:
         from .sources import resample
 
-        t0 = time.perf_counter()
         data = self.form()
-        self.last_request = data
         wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
         url = f"{self.base_url}/audio/transcriptions"
         timeout = httpx.Timeout(self.timeout_s, connect=2.0)
@@ -342,7 +331,6 @@ class LocalWhisper(OpenAITranscription):
                 "the README section Voice that stays on your Mac, pick a speech model on this Mac, or turn off Voice stays on this Mac "
                 "in Settings > Voice.",
             ) from exc
-        self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.is_redirect or 300 <= resp.status_code < 400:
             # The audio reached the loopback server; only the redirect is not followed.
             raise LocalSpeechError(
@@ -411,7 +399,6 @@ class DeepSeekTranscription:
         self.name = "deepseek:asr"
         self._key = api_key
         self.base_url = base_url
-        self.last_ms = 0.0
 
     @property
     def key_missing(self) -> bool:
@@ -424,14 +411,12 @@ class DeepSeekTranscription:
         # error after leaving the Mac. (Push to talk can run past 2 minutes.)
         if (seconds := pcm_seconds(pcm, rate)) > self.MAX_SECONDS:
             raise AudioTooLong("DeepSeek", seconds, self.MAX_SECONDS)
-        t0 = time.perf_counter()
         resp = await client(self.base_url).post(
             f"{self.base_url}/v1/tools/asr",
             headers={"authorization": f"Bearer {self._key}"},
             files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
             timeout=httpx.Timeout(30.0),
         )
-        self.last_ms = (time.perf_counter() - t0) * 1000
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         return (_reply(resp).get("text") or "").strip()

@@ -153,10 +153,6 @@ class GeminiLiveBackend:
         await self.session.connect()
 
     @property
-    def reconnects(self) -> int:
-        return self.session.state.reconnect_count if self.session else 0
-
-    @property
     def idle_s(self) -> float:
         s = self.session
         if s is None or s.last_send_at is None:

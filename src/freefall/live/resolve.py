@@ -16,7 +16,7 @@ import asyncio
 import re
 import time
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Awaitable, Callable
 
 from ..capture.ring import FrameRing
 from ..commands import POINTER, Command, parse_line
@@ -119,9 +119,6 @@ class Found:
     ms: float
     score: float = 1.0
     role: str = ""
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"x": self.x, "y": self.y, "label": self.label, "via": self.via, "ms": round(self.ms, 1)}
 
 
 def candidate_text(c: dict) -> str:

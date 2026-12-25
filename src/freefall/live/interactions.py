@@ -54,7 +54,6 @@ from .link import LiveConnection, reconnect_delays
 DEFAULT_MODEL = "gemini-live-duplex-1"
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 IN_RATE = 16_000
-OUT_RATE = 24_000
 KEEPALIVE_S = 0.1  # zero PCM every 100 ms while the mic sends nothing
 MAX_EDGE = 1280  # screen frames: at most 1280 px on the longest edge
 RECONNECT_DELAYS_S = (0.0, 0.5, 1.5)  # one failed attempt must not end the session
@@ -158,9 +157,7 @@ class GeminiInteractionsBackend:
         self._system = ""
         self._tools: tuple[ToolSpec, ...] = ()
         self.interaction_id: str | None = None
-        self.reconnects = 0
         self.frames_sent = 0
-        self.dropped_text = 0
         self.last_send_at: float | None = None
         self._pending: list[dict] = []
         self._usage_seen = Usage()
@@ -239,7 +236,6 @@ class GeminiInteractionsBackend:
                 await self._handshake({"event_type": "interaction.connect", "id": self.interaction_id})
             except Exception:
                 continue
-            self.reconnects += 1
             return True
         await self._drop_socket()
         return False
@@ -325,7 +321,6 @@ class GeminiInteractionsBackend:
         if not self.text_turns:
             # The duplex model takes no text turns; a delegated job's end
             # note is shown on screen by the agent instead.
-            self.dropped_text += 1
             return
         await self._send({"event_type": "input", "content": [{"type": "text", "text": text}]})
 

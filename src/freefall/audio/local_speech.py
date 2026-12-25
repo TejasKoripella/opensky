@@ -209,7 +209,6 @@ GPU_ENCODERS = {
         "fp16",
     ),
 }
-DEVICES = ("auto", "gpu", "cpu")  # the stt_device setting
 
 
 def _files(spec: str) -> LocalModel:
@@ -286,9 +285,6 @@ def installed(spec: str) -> bool:
 def install(
     spec: str,
     progress: Callable[[float], None] = lambda _: None,
-    *,
-    copies: Iterable[Path] | None = None,
-    http: httpx.Client | None = None,
 ) -> Path:
     """Copy or download the model. A file appears under its name only after
     its hash matched, so a stopped download never looks installed."""
@@ -300,7 +296,7 @@ def install(
         raise LocalSpeechError(f"Cannot create the speech model folder: {exc.strerror or exc}") from exc
     total = sum(size for _, size, _ in model.files.values())
     done = 0
-    client = http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0))
+    client = httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30.0))
     try:
         for name, (remote, size, sha) in model.files.items():
             target = folder / name
@@ -331,7 +327,7 @@ def install(
                     while chunk := f.read(CHUNK):
                         yield chunk
 
-            sources = [target, *(d / model.folder / remote for d in (other_copies() if copies is None else copies))]
+            sources = [target, *(d / model.folder / remote for d in other_copies())]
             gone = 0
             revisions = (model.revision, *model.older)
             try:
@@ -361,8 +357,7 @@ def install(
     except OSError as exc:
         raise LocalSpeechError(f"Cannot save the speech model: {exc.strerror or exc}") from exc
     finally:
-        if http is None:
-            client.close()
+        client.close()
     return folder
 
 
@@ -414,12 +409,12 @@ def threads() -> int:
     return min(THREADS, fast or os.cpu_count() or 1)
 
 
-def cpu_threads(platform: str = sys.platform, logical: int | None = None) -> int:
+def cpu_threads() -> int:
     """On Windows one real core stays free for the screen, the panel and the
     hands: every thread waits for the slowest at each step, so one that shares
     its core holds up the rest. Six cores with twelve threads: 5."""
-    logical = logical or os.cpu_count() or 1
-    if platform == "win32" and logical >= 8:
+    logical = os.cpu_count() or 1
+    if sys.platform == "win32" and logical >= 8:
         return max(THREADS, min(6, logical // 2 - 1))
     return min(THREADS, logical)
 
@@ -661,14 +656,10 @@ class LocalTranscription:
     def __init__(self, spec: str, language_hint: str = ""):
         self.name = spec
         self.language_hint = language_hint
-        self.last_ms = 0.0
 
     async def warm(self) -> None:
         """Load the model now (seconds), so the first request does not wait."""
         await asyncio.to_thread(_run, self.name, None)
 
     async def transcribe(self, pcm: bytes, rate: int) -> str:
-        t0 = time.perf_counter()
-        text = await asyncio.to_thread(_run, self.name, pcm, rate, self.language_hint)
-        self.last_ms = (time.perf_counter() - t0) * 1000
-        return text
+        return await asyncio.to_thread(_run, self.name, pcm, rate, self.language_hint)
