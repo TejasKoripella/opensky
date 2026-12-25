@@ -22,6 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..app_notes import _while_shared
 from ..config import Config
 from . import look, win
 from .paint import MAX_STEPS, ROW, STEP, WIDE, Painter, Stage
@@ -768,7 +769,9 @@ def kept(cfg: Config, **new: Any) -> dict[str, Any]:
         have |= new
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            path.write_text(json.dumps(have), encoding="utf-8")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(have), encoding="utf-8")
+            _while_shared(lambda: tmp.replace(path))
         except OSError:
             pass  # asked again next time
     return have
