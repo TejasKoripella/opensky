@@ -189,7 +189,6 @@ import Testing
         let (m, box) = mask { _ in .unknown }
         m.scan = { _ in Issue.record("no scan before a hold"); return .init(rects: []) }
         #expect(m.verdict(.app(pid)) == .hold(.focusedUnknown))
-        box.trusted = false
         let (n, nbox) = mask { _ in .none }
         nbox.trusted = false
         #expect(n.verdict(.screen(front: pid)) == .hold(.noAccess))

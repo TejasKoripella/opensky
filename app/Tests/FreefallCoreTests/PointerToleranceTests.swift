@@ -8,11 +8,11 @@ import Testing
 @Suite struct PointerToleranceTests {
     /// `n` motion events spread evenly over `span` seconds, travelling `travel`
     /// points to the right in a straight line. Returns the last decision.
-    func drift(_ a: inout InputArbiter, events n: Int, span: Double, travel: Double, start: Double = 10) -> InputArbiter.Decision {
+    func drift(_ a: inout InputArbiter, events n: Int, span: Double, travel: Double) -> InputArbiter.Decision {
         var last = InputArbiter.Decision.ignore
         for i in 0..<n {
             let k = n > 1 ? Double(i) / Double(n - 1) : 0
-            last = a.observe(ObservedInput(kind: .mouseMove, time: start + span * k, x: 500 + travel * k, y: 300), agentBusy: true)
+            last = a.observe(ObservedInput(kind: .mouseMove, time: 10 + span * k, x: 500 + travel * k, y: 300), agentBusy: true)
         }
         return last
     }

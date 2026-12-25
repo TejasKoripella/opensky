@@ -55,10 +55,10 @@ import FreefallCore
                 now: { self.clock += self.tick; return self.clock })
         }
 
-        func field(_ id: Int, secure: Bool, at f: CGRect = CGRect(x: 5, y: 6, width: 70, height: 20)) {
+        func field(_ id: Int, secure: Bool) {
             role[id] = .value("AXTextField")
             subrole[id] = .value(secure ? "AXSecureTextField" : "")
-            frame[id] = .value(f)
+            frame[id] = .value(SecureFieldWebFocusTests.box)
         }
     }
 

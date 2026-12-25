@@ -38,10 +38,10 @@ import Testing
     }
 
     /// `ensure` calls back on the main queue; wait for it from any thread.
-    func ensure(_ b: BrainProcess, url: String, spec: String, keys: @escaping () -> [String: String]) -> BrainProcess.Outcome {
+    func ensure(_ b: BrainProcess, url: String, spec: String, arguments: [String] = [], keys: @escaping () -> [String: String]) -> BrainProcess.Outcome {
         let lock = NSLock()
         var out: BrainProcess.Outcome?
-        b.ensure(brainURL: url, providerSpec: spec, keys: keys) { o in lock.withLock { out = o } }
+        b.ensure(brainURL: url, providerSpec: spec, arguments: arguments, keys: keys) { o in lock.withLock { out = o } }
         let deadline = Date().addingTimeInterval(30)
         while lock.withLock({ out }) == nil, Date() < deadline {
             if Thread.isMainThread { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } else { Thread.sleep(forTimeInterval: 0.02) }
@@ -311,27 +311,15 @@ import Testing
         let b = repoBrain("voice")
         let port = freePort()
         let url = "ws://127.0.0.1:\(port)/v1/session"
-        func go(_ v: BrainLaunch.Voice) -> BrainProcess.Outcome {
-            let lock = NSLock()
-            var out: BrainProcess.Outcome?
-            b.ensure(brainURL: url, providerSpec: "fake:demo", arguments: v.serveArguments, keys: { [:] }) { o in
-                lock.withLock { out = o }
-            }
-            let deadline = Date().addingTimeInterval(30)
-            while lock.withLock({ out }) == nil, Date() < deadline {
-                if Thread.isMainThread { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) } else { Thread.sleep(forTimeInterval: 0.02) }
-            }
-            return lock.withLock { out } ?? .failed("timeout")
-        }
-        #expect(go(BrainLaunch.Voice(local: true, language: "es")) == .started, "log: \(b.logTail())")
+        #expect(ensure(b, url: url, spec: "fake:demo", arguments: BrainLaunch.Voice(local: true, language: "es").serveArguments, keys: { [:] }) == .started, "log: \(b.logTail())")
         let first = try #require(b.process?.processIdentifier)
         let argv = arguments(of: first)
         #expect(Array(argv.suffix(4)) == ["--stt", "whisper-local", "--stt-language", "es"], "argv: \(argv)")
         let log = b.logTail()
         #expect(log.contains("audio stays on this Mac") && log.contains("Spanish"), "log: \(log)")
-        #expect(go(BrainLaunch.Voice(local: true, language: "es")) == .started)
+        #expect(ensure(b, url: url, spec: "fake:demo", arguments: BrainLaunch.Voice(local: true, language: "es").serveArguments, keys: { [:] }) == .started)
         #expect(b.process?.processIdentifier == first, "same settings, same brain")
-        #expect(go(BrainLaunch.Voice(local: false, language: "es")) == .started)
+        #expect(ensure(b, url: url, spec: "fake:demo", arguments: BrainLaunch.Voice(local: false, language: "es").serveArguments, keys: { [:] }) == .started)
         #expect(b.process?.processIdentifier != first, "a voice change restarts the brain")
         #expect(b.args == ["--stt-language", "es"])
         b.stop()

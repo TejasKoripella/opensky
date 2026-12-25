@@ -18,7 +18,7 @@ import Testing
         p.waitUntilExit()
         // Reaped child: the pid no longer names a process (or names a new one).
         let now = ProcessIdentity.of(p.processIdentifier)
-        #expect(now == nil || now?.pid == p.processIdentifier)
+        #expect(now == nil)
         #expect(ProcessIdentity.of(-1) == nil)
     }
 }
