@@ -84,8 +84,8 @@ extension BuddyState {
     var hasBadge: Bool { self == .paused || self == .waiting || self == .error || self == .done }
 }
 
-/// Freefall at the top of the screen while it does something: the cloud, and
-/// a pill with the state and Stop hanging from it.
+/// Freefall at the top of the screen, always up: the cloud, and a pill with
+/// its status hanging from it.
 public struct StatusIndicator<Pill: View>: View {
     static var cloud: CGFloat { 54 }
     /// How far the cloud overlaps the pill.
@@ -110,7 +110,7 @@ public struct StatusIndicator<Pill: View>: View {
             CloudMark(.soft(state), size: Self.cloud, spin: .degrees(turning ? (time * 40).truncatingRemainder(dividingBy: 360) : 0))
                 .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
                 // The cloud swells with the user's voice.
-                .scaleEffect(state == .listening && !still ? 1 + 0.16 * micLevel : 1, anchor: .bottom)
+                .scaleEffect((state == .listening || state == .idle) && !still ? 1 + 0.16 * micLevel : 1, anchor: .bottom)
                 .zIndex(1)
                 .allowsHitTesting(false)
             pill
@@ -119,14 +119,16 @@ public struct StatusIndicator<Pill: View>: View {
     }
 }
 
-/// The capsule under the cloud: what Freefall is doing, and Stop.
+/// The capsule under the cloud: what Freefall is doing, and Stop while it does.
 public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
     public var time: Double = 0
+    let stop: Bool
     public var onStop: () -> Void
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, stop: Bool? = nil, onStop: @escaping () -> Void) {
+        self.stop = stop ?? (state != .idle)
         self.state = state
         self.text = text
         self.time = time
@@ -136,19 +138,21 @@ public struct LabelPill: View {
     public var body: some View {
         HStack(spacing: 8) {
             labelText
-            Button(action: onStop) {
-                ZStack {
-                    Circle().fill(Theme.Palette.ink)
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.surface).frame(width: 7.5, height: 7.5)
+            if stop {
+                Button(action: onStop) {
+                    ZStack {
+                        Circle().fill(Theme.Palette.ink)
+                        RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.surface).frame(width: 7.5, height: 7.5)
+                    }
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
                 }
-                .frame(width: 18, height: 18)
-                .contentShape(Circle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(state == .idle ? "Stop listening" : "Stop task")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
         }
         .padding(.leading, 13)
-        .padding(.trailing, 6)
+        .padding(.trailing, stop ? 6 : 13)
         .frame(height: 30)
         .background {
             // Solid, so the word reads over any window; the shadow falls from

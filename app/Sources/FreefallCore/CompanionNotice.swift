@@ -132,14 +132,14 @@ public struct CompanionNotice: Equatable, Sendable {
     // MARK: - Hands-free
 
     public static let handsFreeNoLanguage = CompanionNotice(
-        short: "Hands-free needs on-device speech",
-        full: "Hands-free turns speech into text with macOS on this Mac, and macOS cannot do that yet in your language. "
+        short: "Call mode needs on-device speech",
+        full: "Call mode turns speech into text with macOS on this Mac, and macOS cannot do that yet in your language. "
             + "Turn on Dictation in System Settings > Keyboard, or pick another language in Settings > Voice.")
     public static let handsFreeNotAllowed = CompanionNotice(
-        short: "Hands-free needs Speech Recognition",
-        full: "Allow Freefall in System Settings > Privacy & Security > Speech Recognition, then turn Hands-free on again.")
+        short: "Call mode needs Speech Recognition",
+        full: "Allow Freefall in System Settings > Privacy & Security > Speech Recognition, then turn Call mode on again.")
     public static func handsFreeStopped(_ why: String) -> CompanionNotice {
-        CompanionNotice(short: "Hands-free is off", full: "Hands-free stopped listening: " + why)
+        CompanionNotice(short: "Call mode is off", full: "Call mode stopped listening: " + why)
     }
 
     /// Live needs a key of its own: a ChatGPT plan does not cover it.

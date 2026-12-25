@@ -250,7 +250,12 @@ public final class ClientSession {
     }
 
     /// Silence now (talk shortcut, Esc). Queued lines are dropped too.
-    public func stopSpeaking() { speaker?.stop() }
+    public func stopSpeaking() { speaker?.stop(); speakingUntil = 0 }
+
+    /// About when the lines being read aloud end (either voice, generously),
+    /// so an open microphone can tell Freefall's voice from the user's.
+    private var speakingUntil = 0.0
+    public var isSpeaking: Bool { BuddyModel.now < speakingUntil }
 
     /// One Esc: stop talking and wipe the drawings (the brain hears it).
     /// Esc twice still stops everything.
@@ -1053,7 +1058,10 @@ public final class ClientSession {
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
     func say(_ text: String) {
         overlay?.model.say(text)
-        if live == nil, !stopped { speaker?.speak(text) }
+        if live == nil, !stopped, let speaker {
+            speaker.speak(text)
+            speakingUntil = max(BuddyModel.now, speakingUntil) + 1.5 + Double(text.count) / 10
+        }
         events.say(text)
     }
 
@@ -1372,8 +1380,12 @@ public final class ClientSession {
         halt(nack: .escape)
     }
 
+    /// The user stopped (Stop, Esc twice): what was said before is over too.
+    public var onUserStop: (() -> Void)?
+
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
+        if scope == .escape { onUserStop?() }
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop

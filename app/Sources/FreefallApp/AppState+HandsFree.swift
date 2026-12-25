@@ -2,11 +2,31 @@ import AppKit
 import FreefallClient
 import FreefallCore
 
-/// Hands-free: the microphone stays open, and "Skydive" starts a request.
-/// Everything until then happens on this Mac; the request itself goes to the
-/// model as text, like a typed one. Push to talk and Live borrow the
-/// microphone and give it back. Off at every launch.
+/// Call mode (hands-free): the microphone stays open, like a call. What is
+/// meant for Freefall is told apart on this Mac (`Addressee`, or the wake word
+/// "Skydive"); only that goes to the model, as text, like a typed request.
+/// Push to talk and Live borrow the microphone and give it back. Stays on
+/// across launches until the user ends it.
 extension AppState {
+    static let callKey = "callMode"
+
+    /// The user's own switch: the panel's toggle, or Stop on the pill at rest.
+    func setCallMode(_ on: Bool) {
+        setHandsFree(on)
+        defaults.set(handsFree, forKey: Self.callKey)
+    }
+
+    /// At launch: pick the call up again.
+    func resumeCall() {
+        guard defaults.bool(forKey: Self.callKey), disclosureAccepted else { return }
+        setHandsFree(true)
+    }
+
+    func chooseJudge() {
+        ear.judge = callNeedsName ? nil : makeJudge()
+        earJudges = ear.judge != nil
+    }
+
     /// No sound for this long means the microphone went away (unplugged, sleep).
     static let earStallSeconds = 5.0
 
@@ -36,6 +56,7 @@ extension AppState {
             guard let self, self.handsFree, self.earAuthorization == authorization else { return }
             guard allowed else {
                 self.handsFree = false
+                self.defaults.set(false, forKey: Self.callKey)
                 self.notify(.handsFreeNotAllowed, state: .error)
                 return
             }
@@ -50,6 +71,8 @@ extension AppState {
         let generation = UUID()
         earGeneration = generation
         ear.reset()
+        chooseJudge()
+        ear.ownVoice = { [weak self] in self?.session?.isSpeaking == true }
         ear.allowBareStop = { [weak self] in
             guard let self else { return false }
             return self.session?.busy == true || self.label == .thinking || self.label == .working

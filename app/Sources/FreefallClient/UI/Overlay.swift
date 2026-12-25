@@ -116,11 +116,11 @@ struct OverlayRootView: View {
                         .allowsHitTesting(false)
                 }
             }
-            if model.visible && model.indicatorDisplay == displayID && model.showsIndicator {
+            if model.visible && model.indicatorDisplay == displayID {
                 StatusIndicator(state: model.state, micLevel: model.micLevel, time: pose.time) {
                     PillContent(model: model, time: pose.time)
                         .background(GeometryReader { g in
-                            Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
+                            Color.clear.preference(key: PillFrameKey.self, value: model.pillTakesClicks ? g.frame(in: .named("overlay")) : .null)
                         })
                 }
                 .frame(width: 600, height: 120, alignment: .top)
@@ -219,8 +219,8 @@ struct PillContent: View {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
+            } else {
+                LabelPill(state: model.state, text: model.indicatorText, time: time, stop: model.showsStop, onStop: { model.pressStop() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)
@@ -300,7 +300,9 @@ public final class OverlayController {
         let pointer = Displays.pointer
         model.advance(pointer: pointer)
         drawing.step(pointer: pointer, now: model.pose.time)
-        if let on = panels.first(where: { CGDisplayBounds($0.displayID).contains(model.pose.tip) }) ?? panels.first(where: { $0.displayID == model.indicatorDisplay }) ?? panels.first,
+        // At rest it is on the screen in use, during a task on the cursor's.
+        let at = model.state == .idle && model.confirm == nil ? pointer : model.pose.tip
+        if let on = panels.first(where: { CGDisplayBounds($0.displayID).contains(at) }) ?? panels.first(where: { $0.displayID == model.indicatorDisplay }) ?? panels.first,
            on.displayID != model.indicatorDisplay {
             model.indicatorDisplay = on.displayID
         }

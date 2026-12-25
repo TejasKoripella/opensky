@@ -133,7 +133,21 @@ public final class BuddyModel: ObservableObject {
     @Published var indicatorDisplay: CGDirectDisplayID? {
         didSet { if indicatorDisplay != oldValue { pillRect = nil } }
     }
-    var showsIndicator: Bool { confirm != nil || (state != .idle && !labelText.isEmpty) }
+    /// What the indicator says while nothing is going on. It is always up.
+    @Published public var restingText = "Ready"
+    var indicatorText: String { state == .idle || labelText.isEmpty ? restingText : labelText }
+    /// Call mode has the microphone open: Stop stays up, and at rest it hangs up.
+    @Published public var onCall = false
+    public var onHangUp: (() -> Void)?
+    var showsStop: Bool { state != .idle || onCall }
+    /// With nothing to press the pill lets every click through.
+    var pillTakesClicks: Bool { confirm != nil || showsStop }
+
+    /// Stop on the pill. A press aimed at a task that just ended must not end
+    /// the call too, so hanging up needs a moment at rest first.
+    func pressStop() {
+        if state != .idle { onStop?() } else if onCall, Self.now - lastStateChange > 1 { onHangUp?() }
+    }
 
     /// Move the indicator off `points` if it covers one. Never while it asks
     /// something: the buttons must not slide away from under the user's hand.
