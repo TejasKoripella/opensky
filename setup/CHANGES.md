@@ -21,7 +21,7 @@
 
 **New**
 - Hands-free on a Mac: turn it on in the panel, say "Skydive, open Notes", or "Skydive", wait for the sound, and ask. "Skydive, stop" stops. Listening and speech to text happen on the Mac with Apple's speech recognition; only the request goes to your model, as text. It is off each time Freefall starts.
-- On a Mac, Freefall shows in the Dock, with a new icon. While it does something, a cloud with its state and a Stop button hangs at the top of the screen; it moves aside when Freefall has to click under it.
+- On a Mac, Freefall shows in the Dock, with a new icon. A cloud with its status always hangs at the top of the screen, with a Stop button while it works; it moves aside when Freefall has to click under it.
 - On a Mac, Freefall has its own cursor: black with a white edge and a blue glow. It moves only to act and fades out when idle; it no longer follows yours. Settings > General > Follow my cursor when idle brings the old way back.
 - Live works while push to talk stays on this Mac. It asks before it sends your voice, and says so when it needs an API key.
 - Setup on a Mac fetches Python 3.13 when only a newer one is there, so speech on the Mac works.

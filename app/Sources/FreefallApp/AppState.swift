@@ -107,7 +107,19 @@ enum TaskBook {
     }
 }
 
-enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
+enum ConnectionStatus: Equatable {
+    case off, connecting, connected, unreachable(String)
+
+    /// The status while nothing is going on, in the popover and at the top of the screen.
+    var restingWord: String {
+        switch self {
+        case .off: return "Not connected"
+        case .connecting: return "Connecting"
+        case .connected: return "Ready"
+        case .unreachable: return "Not reachable"
+        }
+    }
+}
 
 /// The brain uses Listening between tasks even when the client microphone is closed.
 struct MenuBarActivity {
@@ -348,7 +360,7 @@ final class AppState: ObservableObject {
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
 
-    @Published var status: ConnectionStatus = .off
+    @Published var status: ConnectionStatus = .off { didSet { overlay.model.restingText = status.restingWord } }
     @Published var label: BuddyState = .idle
     @Published var tasks: [TaskRecord] = []
     @Published var draft = ""

@@ -82,12 +82,12 @@ struct PopoverView: View {
 
     var statusText: (String, Color) {
         switch state.status {
-        case .off: return ("Not connected", P.ink3)
-        case .connecting: return ("Connecting", P.hold)
-        case .unreachable: return ("Not reachable", P.cutaway)
+        case .off: return (state.status.restingWord, P.ink3)
+        case .connecting: return (state.status.restingWord, P.hold)
+        case .unreachable: return (state.status.restingWord, P.cutaway)
         case .connected:
             let s = state.menuBarActivity.displayLabel
-            return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
+            return s == .idle ? (state.status.restingWord, P.landed) : (s.word, s.dot)
         }
     }
 

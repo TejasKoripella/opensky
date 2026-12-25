@@ -60,6 +60,16 @@ import Testing
         #expect(m.place == .middle && m.pillRect == pill)
     }
 
+    /// Always up with a status; at rest it has no Stop and takes no clicks.
+    @Test func atRestItSaysSoAndLetsClicksThrough() {
+        let m = working()
+        #expect(m.indicatorText == "Working" && m.pillTakesClicks)
+        m.set(state: .idle)
+        #expect(m.indicatorText == "Ready" && !m.pillTakesClicks)
+        m.restingText = "Not connected"
+        #expect(m.indicatorText == "Not connected")
+    }
+
     /// The executor waits for the pill to move, and only for so long: a pill
     /// that stays keeps blocking the click.
     @Test func theExecutorAsksAndNeverBypasses() async {

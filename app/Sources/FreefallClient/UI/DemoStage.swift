@@ -79,10 +79,8 @@ public struct BuddySheetView: View {
                         ZStack {
                             Theme.Palette.surfaceSunken
                             VStack(spacing: 18) {
-                                if s.0 != .idle {
-                                    StatusIndicator(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t) {
-                                        LabelPill(state: s.0, text: s.1, time: t, onStop: {})
-                                    }
+                                StatusIndicator(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t) {
+                                    LabelPill(state: s.0, text: s.0 == .idle ? "Ready" : s.1, time: t, onStop: {})
                                 }
                                 BuddyView(state: s.0).scaleEffect(1.4).frame(width: 36, height: 36)
                             }

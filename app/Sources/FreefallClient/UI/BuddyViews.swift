@@ -84,8 +84,8 @@ extension BuddyState {
     var hasBadge: Bool { self == .paused || self == .waiting || self == .error || self == .done }
 }
 
-/// Freefall at the top of the screen while it does something: the cloud, and
-/// a pill with the state and Stop hanging from it.
+/// Freefall at the top of the screen, always up: the cloud, and a pill with
+/// its status hanging from it.
 public struct StatusIndicator<Pill: View>: View {
     static var cloud: CGFloat { 54 }
     /// How far the cloud overlaps the pill.
@@ -119,7 +119,7 @@ public struct StatusIndicator<Pill: View>: View {
     }
 }
 
-/// The capsule under the cloud: what Freefall is doing, and Stop.
+/// The capsule under the cloud: what Freefall is doing, and Stop while it does.
 public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
@@ -136,19 +136,21 @@ public struct LabelPill: View {
     public var body: some View {
         HStack(spacing: 8) {
             labelText
-            Button(action: onStop) {
-                ZStack {
-                    Circle().fill(Theme.Palette.ink)
-                    RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.surface).frame(width: 7.5, height: 7.5)
+            if state != .idle {
+                Button(action: onStop) {
+                    ZStack {
+                        Circle().fill(Theme.Palette.ink)
+                        RoundedRectangle(cornerRadius: 2).fill(Theme.Palette.surface).frame(width: 7.5, height: 7.5)
+                    }
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
                 }
-                .frame(width: 18, height: 18)
-                .contentShape(Circle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop task")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
         }
         .padding(.leading, 13)
-        .padding(.trailing, 6)
+        .padding(.trailing, state == .idle ? 13 : 6)
         .frame(height: 30)
         .background {
             // Solid, so the word reads over any window; the shadow falls from
